@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Workspace · LazyBIDS</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+            * {
+                box-sizing: border-box
+            }
+
+            body {
+                margin: auto;
+                max-width: 1220px;
+                padding: 32px;
+                background: #0b1524;
+                color: #edf5ff;
+                font: 16px/1.5 system-ui
+            }
+
+            nav,
+            form,
+            .row {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap
+            }
+
+            nav {
+                justify-content: space-between
+            }
+
+            h1 {
+                font-size: 44px;
+                letter-spacing: -2px;
+                margin: 32px 0 0
+            }
+
+            h2 {
+                font-size: 21px;
+                margin: 0 0 12px
+            }
+
+            small,
+            p,
+            th {
+                color: #afc3d9
+            }
+
+            section,
+            article {
+                border: 1px solid #2b4057;
+                background: #112235;
+                padding: 22px;
+                border-radius: 14px;
+                overflow: auto
+            }
+
+            article {
+                flex: 1;
+                min-width: 170px
+            }
+
+            article b {
+                display: block;
+                color: #73edcf;
+                font-size: 30px
+            }
+
+            section,
+            .row {
+                margin-top: 20px
+            }
+
+            a {
+                color: #73edcf;
+                text-decoration: none
+            }
+
+            table {
+                width: 100%;
+                text-align: left;
+                border-collapse: collapse
+            }
+
+            th,
+            td {
+                padding: 10px 6px;
+                border-bottom: 1px solid #253b52
+            }
+
+            td {
+                overflow-wrap: anywhere
+            }
+
+            button,
+            input,
+            select {
+                font: inherit;
+                border: 1px solid #36506b;
+                padding: 8px 13px;
+                border-radius: 7px;
+                background: #0b1524;
+                color: inherit
+            }
+
+            button {
+                color: #062322;
+                background: #73edcf;
+                cursor: pointer;
+                font-weight: 600
+            }
+
+            form {
+                margin: 12px 0
+            }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/">← LazyBIDS / Datasets</a>
+      <small>{{ user.subject }} · {{ user.issuer }}</small>
+      {% if not user.local %}
+        <form action="/logout" method="post">
+          <button>Sign out</button>
+        </form>
+      {% endif %}
+    </nav>
+    <h1>Research workspace</h1>
+    <p>Project access, dataset history and server activity</p>
+    <div class="row">
+      <article>Projects<b>{{ projects|length }}</b>
+      </article>
+      <article>Visible datasets<b>{{ datasets|length }}</b>
+      </article>
+      {% if storage %}
+        <article>Storage available<b>{{ (storage.free / 2**30)|round(1) }} GiB</b>
+        </article>
+        <article>Catalogue<b>{{ database }}</b>
+        </article>
+      {% endif %}
+    </div>
+    <section>
+      <h2>Projects</h2>
+      {% for p in projects %}
+        <div>{{ p.name }} · {{ 'owner' if user.local else grants.get(p.id,'administration only') }}</div>
+      {% endfor %}
+      {% if user.admin %}
+        <form action="/admin/projects" method="post">
+          <input required name="name" placeholder="New project">
+          <input name="owner"
+                 required
+                 placeholder="Owner subject ID"
+                 value="{{'operator' if user.local else ''}}">
+          <button>Create project</button>
+        </form>
+      {% endif %}
+    </section>
+    {% if owners %}
+      <section>
+        <h2>Project access</h2>
+        <form action="/admin/members" method="post">
+          <select name="project_id">
+            {% for p in owners %}
+              <option value="{{ p.id }}">{{ p.name }}</option>
+            {% endfor %}
+          </select>
+          <input name="subject" required placeholder="Subject ID or group">
+          <label>
+            <input type="checkbox" name="group">
+            Group
+          </label>
+          <select name="role">
+            {% for role in roles %}
+              <option>{{ role }}</option>
+            {% endfor %}
+            <option>revoke</option>
+          </select>
+          <label>
+            Days
+            <input type="number" value="0" min="0" max="3650" name="days">
+          </label>
+          <button>Apply</button>
+        </form>
+        <small>Zero days gives ongoing access. Viewer sees catalogue entries only. Researcher can read files. Curator can import and capture manifests. Owner can manage membership and remove entries.</small>
+        <table>
+          <tr>
+            <th>Project ID</th>
+            <th>Member</th>
+            <th>Role</th>
+            <th>Remaining</th>
+          </tr>
+          {% for m in members %}
+            <tr>
+              <td>{{ m.project_id }}</td>
+              <td>{{ "Group · " if m.issuer.startswith("group:") else ""}}{{ m.subject }}</td>
+              <td>{{ m.role }}</td>
+              <td>{{ 'Ongoing' if not m.expires else 'Expired' if m.expires <= now else ((m.expires-now)/86400)|round(1) ~ ' days'}}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      </section>
+    {% endif %}
+    <section>
+      <h2>Datasets &amp; imports</h2>
+      <table>
+        <tr>
+          <th>Dataset</th>
+          <th>Storage</th>
+          <th>State</th>
+          <th>Provenance</th>
+        </tr>
+        {% for d in datasets %}
+          <tr>
+            <td>{{ d.name }}</td>
+            <td>{{ d.storage }}</td>
+            <td>{{ d.state.value if d.state else 'Registered' }}</td>
+            <td>
+              {% if d.id in editable %}
+                {% if d.OpenNeuroID and d.state and d.state.value == "FAILURE" %}
+                  <form action="/admin/datasets/{{ d.id }}/retry" method="post">
+                    <button>Retry download</button>
+                  </form>
+                {% endif %}
+                <a href="/api/v1/datasets/{{ d.id }}/validation">Basic checks</a> · <a href="/api/v1/datasets/{{ d.id }}/snapshots">History</a>
+                <form action="/api/v1/datasets/{{ d.id }}/snapshots" method="post">
+                  <input name="label" placeholder="Manifest label" required>
+                  <button>Capture</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    </section>
+    {% if storage %}
+      <section>
+        <h2>Server</h2>
+        <form action="/admin/cache" method="post">
+          {{ cache.currsize }} cached datasets · {{ cache.hits }} hits
+          <button>Clear cache</button>
+        </form>
+      </section>
+    {% endif %}
+    {% if user.auditor %}
+      <section>
+        <h2>Recent audit events</h2>
+        <table>
+          <tr>
+            <th>Unix time</th>
+            <th>Actor</th>
+            <th>Action</th>
+            <th>Project</th>
+            <th>Target</th>
+          </tr>
+          {% for e in history %}
+            <tr>
+              <td>{{ e.timestamp }}</td>
+              <td>{{ e.actor }}</td>
+              <td>{{ e.action }}</td>
+              <td>{{ e.project_id or '—' }}</td>
+              <td>{{ e.target or e.dataset_id or '—' }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      </section>
+    {% endif %}
+  </body>
+</html>

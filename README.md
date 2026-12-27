@@ -52,7 +52,7 @@ The paired CI workflow needs the corresponding core commit on GitHub.
 For a local container, use BuildKit from the parent directory with
 `docker build -f lazybids-ui/Dockerfile -t lazybids-ui .` and
 `docker run --rm -p 127.0.0.1:8000:8000 lazybids-ui`.
-The example container is ephemeral. Mount /data to persist the catalogue.
+The container requires OIDC for remote access and is ephemeral. Mount /data to persist the catalogue.
 
 ## Features
 
@@ -121,3 +121,5 @@ LazyBIDS-UI is released under the [Apache 2 License](LICENSE).
 LazyBIDS-UI is built upon a.o. [LazyBIDS](https://github.com/lazybids/lazybids), [SimpleITK](https://simpleitk.org), [niivue](https://niivue.github.io/niivue), and is inspired by the BIDS standard and community.
 
 <video src='https://github.com/user-attachments/assets/788e5721-21e4-49a3-9641-de5d187a42bc' width=180/>
+
+[Workspace preview, setup, recovery and 24-second trailer](docs/workspace.md)

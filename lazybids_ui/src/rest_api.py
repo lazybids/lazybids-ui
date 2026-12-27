@@ -1,13 +1,13 @@
 import os
+from pathlib import Path
 from typing import Dict
 
+import lazybids
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select
 
-import lazybids
-
-from . import models
+from . import access, models
 from .models import get_ds
 
 router = APIRouter(prefix="/api")
@@ -17,8 +17,13 @@ router = APIRouter(prefix="/api")
 async def get_datasets(session: Session = Depends(models.get_db)):
     session.expire_all()
     statement = select(models.Dataset)
-    datasets = session.exec(statement).all()
-    return datasets
+    if session.info["user"].local:
+        return session.exec(statement).all()
+    visible = statement.where(models.Dataset.project_id.in_(list(session.info["roles"])))
+    return [
+        item.model_dump(include={"id", "name", "project_id", "state", "taskID"})
+        for item in session.exec(visible)
+    ]
 
 
 @router.get(
@@ -29,7 +34,27 @@ async def get_datasets(session: Session = Depends(models.get_db)):
     tags=["RESTAPI"],
 )
 async def get_dataset(ds_id: int, session: Session = Depends(models.get_db)):
-    return get_ds(_record(session, ds_id).folder)
+    record = _record(session, ds_id)
+    if record.state in (
+        models.JobStatus.PENDING,
+        models.JobStatus.RUNNING,
+        models.JobStatus.FAILURE,
+    ):
+        raise HTTPException(409, "Import not ready")
+    dataset = get_ds(record.folder)
+    if session.info["user"].local or session.info.get("download"):
+        return dataset
+    # Return portable paths without mutating the shared index.
+    ds = dataset.model_copy(deep=True)
+    ds.folder = Path(".")
+    ds.json_file = ds.participants_json = None
+    for subject in ds.subjects.values():
+        for node in (subject, *subject.sessions.values()):
+            node.folder = None
+            for scan in node.scans.values():
+                scan.files = [Path(p.name) for p in scan.files]
+                scan.metadata_files = [Path(p).name for p in scan.metadata_files]
+    return ds
 
 
 def _record(session, ds_id):
@@ -49,7 +74,10 @@ def _lookup(items, key):
 async def delete_dataset(ds_id: int, session: Session = Depends(models.get_db)):
     """Unregister only. A folder may be linked or shared by multiple records."""
     dataset = _record(session, ds_id)
+    if dataset.state in (models.JobStatus.PENDING, models.JobStatus.RUNNING):
+        raise HTTPException(409, "Wait for import to finish")
     get_ds.cache_clear()
+    session.exec(delete(access.Snapshot).where(access.Snapshot.dataset_id == ds_id))
     session.delete(dataset)
     session.commit()
     return JSONResponse(status_code=200, content={"status": "success"})
@@ -177,6 +205,7 @@ async def session_get_scan_file(
     fname: str,
     session: Session = Depends(models.get_db),
 ):
+    session.info["download"] = True
     scans = await get_session_scans(ds_id, s_id, ses_id, session)
     return _file(_lookup(scans, scan_id), fname)
 
@@ -194,6 +223,7 @@ async def subject_get_scan_file(
     fname: str,
     session: Session = Depends(models.get_db),
 ):
+    session.info["download"] = True
     scans = await get_subject_scans(ds_id, s_id, session)
     return _file(_lookup(scans, scan_id), fname)
 
@@ -202,5 +232,5 @@ def _file(scan, fname):
     # Preserve the on-disk encoding, including gzip headers.
     for path in scan.files + scan.metadata_files:
         if short_fname(path) == fname and os.path.isfile(path):
-            return FileResponse(path)
+            return FileResponse(path, media_type="application/octet-stream")
     raise HTTPException(404, "File not found")

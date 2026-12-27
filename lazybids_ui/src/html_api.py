@@ -1,3 +1,5 @@
+import os
+import re
 from base64 import b64encode
 from html import escape
 from io import BytesIO
@@ -18,10 +20,9 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from PIL import Image
-from pretty_html_table import build_table
 from sqlmodel import Session, select
 
-from . import models, rest_api
+from . import access, models, rest_api
 
 router = APIRouter(prefix="/html", tags=["HTML"])
 
@@ -30,10 +31,12 @@ templates = Jinja2Templates(directory=Path(__file__).resolve().parents[1] / "tem
 
 # Helper functions
 def to_subject_url(subject_id, ds_id):
+    subject_id = escape(subject_id)
     return f"<a class='btn btn-outline btn-primary btn-xs' href='/html/dataset/{ds_id}/subject/{subject_id}'>{subject_id}</a>"
 
 
 def to_session_url(subject_id, session_id, ds_id):
+    subject_id, session_id = escape(subject_id), escape(session_id)
     return f"<a class='btn btn-outline btn-secondary btn-xs' href='/html/dataset/{ds_id}/subject/{subject_id}/session/{session_id}'>{session_id}</a>"
 
 
@@ -84,7 +87,17 @@ async def datasets(request: Request, session: Session = Depends(models.get_db)):
     else:
         # Refresh the session to ensure we have the latest data
         session.expire_all()
-        context = {"datasets": await rest_api.get_datasets(session), "request": request}
+        projects = [
+            p
+            for p in session.exec(select(access.Project))
+            if access.allowed(session, p.id, "curator")
+        ]
+        context = {
+            "datasets": await rest_api.get_datasets(session),
+            "request": request,
+            "projects": projects,
+            "local": session.info["user"].local,
+        }
         return templates.TemplateResponse(request, "components/datasets.html", context)
 
 
@@ -94,13 +107,17 @@ async def dataset_card(request: Request, ds_id: int, session: Session = Depends(
     dataset = session.exec(statement).first()
     if not dataset:
         return None
-    if not dataset.taskID and dataset.state != models.JobStatus.SUCCESS:
-        dataset.state = models.JobStatus.SUCCESS
-        session.add(dataset)
-        session.commit()
+
     folder = Path(dataset.folder)
-    size = f"{sum(f.stat().st_size for f in folder.glob('**/*') if f.is_file()) / 2**30:.2f}"
-    context = {"dataset": dataset, "ds_id": ds_id, "size": size, "request": request}
+    size = f"{sum(f.stat().st_size for f in folder.rglob('*') if f.is_file()) / 2**30:.2f}"
+    context = {
+        "dataset": dataset,
+        "ds_id": ds_id,
+        "size": size,
+        "request": request,
+        "can_edit": access.allowed(session, dataset.project_id, "curator"),
+        "can_read": access.allowed(session, dataset.project_id, "researcher"),
+    }
 
     return templates.TemplateResponse(request, "components/dataset_card.html", context)
 
@@ -110,6 +127,7 @@ def create_dataset(
     request: Request,
     background_tasks: BackgroundTasks,
     name: str = Form(...),
+    project_id: int = Form(1),
     folder: Optional[str] = Form(None),
     DatabaseID: Optional[str] = Form(None),
     Version: Optional[str] = Form(None),
@@ -118,6 +136,21 @@ def create_dataset(
     zipfile: Union[UploadFile, None] = None,
     session: Session = Depends(models.get_db),
 ):
+    access.require(session, project_id, "curator")
+    if not session.get(access.Project, project_id):
+        raise HTTPException(404, "Unknown project")
+    if not session.info["user"].local:
+        if DatabaseID and not re.fullmatch("ds[0-9]{6,}", DatabaseID):
+            raise HTTPException(422, "Invalid OpenNeuro identifier")
+        if folder:
+            access.require(session, project_id, "owner")
+            if not session.info["user"].admin:
+                raise HTTPException(
+                    403, "Linking a server path requires a project owner with server privileges"
+                )
+            access.check_tree(folder, False)
+        if (CopyFolder or DatabaseID or zipfile) and not os.getenv("LAZYBIDS_DATA_PATH"):
+            raise HTTPException(503, "No managed storage configured")
     creation = models.DatasetCreate(
         name=name,
         folder=folder,
@@ -127,7 +160,10 @@ def create_dataset(
         icon=dataset_icon(icon) if icon else None,
     )
     dataset = creation.create_dataset(background_tasks, zipfile.file if zipfile else None)
+    dataset.project_id = project_id
     session.add(dataset)
+    session.flush()
+    access.audit(session, "register", project_id, dataset.id)
     session.commit()
     return templates.TemplateResponse(
         request, "components/redirect_home.html", context={"request": request}
@@ -355,7 +391,7 @@ async def get_scans_view(
             context[group].append({"name": scan.name, "fname": path.name})
         if not scan.table.empty:
             context["tables"].append(
-                {"name": scan.name, "table": build_table(scan.table, "grey_dark")}
+                {"name": scan.name, "table": scan.table.to_html(index=False, escape=True)}
             )
     return templates.TemplateResponse(request, "components/scans.html", context)
 
@@ -364,21 +400,26 @@ async def get_scans_view(
 async def edit_dataset_form(
     request: Request, ds_id: int, session: Session = Depends(models.get_db)
 ):
-    try:
-        statement = select(models.Dataset).where(models.Dataset.id == ds_id)
-        dataset = session.exec(statement).first()
+    record = session.get(models.Dataset, ds_id)
+    return templates.TemplateResponse(
+        request,
+        "components/edit_dataset.html",
+        {"dataset": record, "can_remove": access.allowed(session, record.project_id, "owner")},
+    )
 
-        if not dataset:
-            raise HTTPException(status_code=404, detail="Dataset not found")
 
-        context = {
-            "request": request,
-            "dataset": dataset,
-        }
-
-        return templates.TemplateResponse(request, "components/edit_dataset.html", context)
-
-    except Exception as e:
-        return templates.TemplateResponse(
-            request, "components/error.html", context={"request": request, "error": str(e)}
-        )
+@router.post("/dataset/{ds_id}/edit", response_class=HTMLResponse)
+def edit_dataset(
+    request: Request,
+    ds_id: int,
+    name: str = Form(min_length=1, max_length=150),
+    description: str = Form("", max_length=2000),
+    session: Session = Depends(models.get_db),
+):
+    """Edit only catalogue fields. Preserve the study description on disk."""
+    dataset = session.get(models.Dataset, ds_id)
+    dataset.name = name
+    dataset.description = description
+    session.add(dataset)
+    session.commit()
+    return templates.TemplateResponse(request, "components/redirect_home.html", {})

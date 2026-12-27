@@ -31,8 +31,8 @@ def client(app, tmp_path, monkeypatch):
     models.get_ds.cache_clear()
     engine = models.create_engine(f"sqlite:///{tmp_path}/db.sqlite")
     monkeypatch.setattr(models, "engine", engine)
-    models.SQLModel.metadata.create_all(models.engine)
-    with TestClient(app) as client:
+    models.migrate.upgrade(engine)
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as client:
         for name in ("flat", "study"):
             folder = generate(tmp_path / name, name == "study")
             response = client.post(

@@ -4,7 +4,7 @@
     hx-get="/html/dataset/{{ ds_id }}/edit"
     hx-target="#modal-content"
     hx-trigger="click"
-    _="on htmx:afterOnLoad wait 10ms then call document.getElementById('edit-modal').showModal()"
+    hx-on::after-swap="document.getElementById('edit-modal').showModal()"
   >
     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
@@ -13,9 +13,11 @@
 {% endmacro %}
 
 
-{% if dataset.state.value == 'SUCCESS' %}
+{% if not can_read %}
+  <article class="card bg-base-200 p-6"><strong>{{dataset.name}}</strong>Project {{dataset.project_id}} · Catalogue only</article>
+{% elif not dataset.state or dataset.state.value == 'SUCCESS' %}
   <div id="card_{{ ds_id }}" class="card w-64 bg-neutral shadow-xl relative">
-    {{ edit_button(ds_id) }}
+    {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
     <div class="badge badge-secondary m-4">{{ size }}GB</div>
     <a
       hx-get="/html/dataset/{{ ds_id }}"
@@ -41,7 +43,7 @@
           <div
             class="text-sm rounded-md outline text-wrap break-words p-2 mt-8 max-w-52"
           >
-            {{ dataset.folder }}
+            Project {{ dataset.project_id }}
           </div>
         </div>
       </div>
@@ -49,7 +51,7 @@
   </div>
 {% elif dataset.state.value == 'FAILURE' %}
   <div id="card_{{ ds_id }}" class="card w-64 bg-neutral shadow-xl relative">
-    {{ edit_button(ds_id) }}
+    {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
     <div class="badge badge-secondary m-4">{{ size }}GB</div>
     <figure>{{ dataset.icon|safe }}</figure>
     <div class="card-body">
@@ -63,7 +65,7 @@
         <div
           class="text-sm rounded-md outline text-wrap break-words p-2 mt-8 max-w-52"
         >
-          {{ dataset.folder }}
+          Project {{ dataset.project_id }}
         </div>
       </div>
     </div>
@@ -76,7 +78,7 @@
     hx-swap="outerHTML"
     id="card_{{ ds_id }}"
   >
-    {{ edit_button(ds_id) }}
+    {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
     <div class="badge badge-secondary m-4">{{ size }}GB</div>
     <figure>{{ dataset.icon|safe }}</figure>
     <div class="card-body">
@@ -95,7 +97,7 @@
           <div
             class="text-sm rounded-md outline text-wrap break-words p-2 mt-8 max-w-52"
           >
-            {{ dataset.folder }}
+            Project {{ dataset.project_id }}
           </div>
         </div>
       </div>
