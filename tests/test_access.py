@@ -554,3 +554,68 @@ def test_failed_hardlink_does_not_publish_partial_version(shared, tmp_path, monk
     assert len(client.get(api).json()) == 1
     assert len(list((tmp_path / "managed").iterdir())) == 1
     assert client.get(api + "/1/verify").json()["preserved_matches"]
+
+
+def test_htmx_versions_roles(shared):
+    url = "/html/dataset/1/versions"
+    assert shared("viewer").get(url).status_code == 404
+    assert shared("admin").get(url).status_code == 404
+    curator = shared("curator")
+    assert "Capture" in curator.get(url).text
+    assert "Preserve files" not in curator.get(url).text
+    result = curator.post(
+        "/api/v1/datasets/1/snapshots",
+        data={"label": "<alpha>", "dashboard": "true"},
+        headers={"HX-Request": "true"},
+    )
+    assert result.status_code == 204 and result.headers["HX-Trigger"] == "versionsChanged"
+    reader = shared("researcher")
+    panel = reader.get(url).text
+    assert "&lt;alpha&gt;" in panel
+    assert "Capture" not in panel and "Remove version" not in panel
+    assert "Managed storage" not in panel
+    assert "Working dataset · Matches" in reader.get(url + "/1?check=true").text
+    assert reader.get("/html/dataset/2/versions/1").status_code == 404
+    owner = shared("owner").get(url).text
+    assert "Remove version" in owner and "Managed storage" in owner
+    assert "Edit budget" not in owner
+
+
+def test_portable_checksum_manifest(shared, tmp_path):
+    import hashlib
+    import shutil
+    import subprocess
+    from lazybids_ui.src.versions import checksum_file
+
+    root = tmp_path / "flat"
+    for name in ("two words", "unicodé", "back\\slash", "new\nline"):
+        (root / name).write_text(name)
+    api = "/api/v1/datasets/1/snapshots"
+    client = shared("owner")
+    for label in ("first", "second"):
+        assert client.post(api, data={"label": label}).status_code == 201
+    url = api + "/1/manifest.sha256"
+    result = client.get(url)
+    assert result.status_code == 200
+    digest = hashlib.sha256(result.content).hexdigest()
+    addressed = f"/api/v1/datasets/1/manifests/{digest}"
+    assert client.get(addressed).content == result.content
+    assert client.get(api).json()[0]["manifest_sha256"] == digest
+    assert client.get(addressed.replace("/1/", "/2/")).status_code == 404
+    assert digest in result.headers["content-disposition"]
+    assert digest in client.get("/html/dataset/1/versions/1").text
+    assert result.content == client.get(api + "/2/manifest.sha256").content
+    assert result.content == checksum_file(
+        {"files": list(reversed(client.get(api + "/1").json()["files"]))}
+    )
+    assert str(tmp_path).encode() not in result.content
+    if shutil.which("sha256sum"):
+        subprocess.run(
+            ["sha256sum", "--check", "--strict", "-"], input=result.content, cwd=root, check=True
+        )
+    assert shared("viewer").get(url).status_code == 404
+    assert shared("owner").delete(api + "/1").status_code == 200
+    assert client.get(url).status_code == 404
+    assert client.get(addressed).content == result.content
+    assert client.delete(api + "/2").status_code == 200
+    assert client.get(addressed).status_code == 404

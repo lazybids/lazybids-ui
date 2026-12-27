@@ -246,3 +246,43 @@ After an interruption stop writes and reconcile catalogue paths, UUID
 directories and any .removed-UUID directory before cleanup. Restore a renamed
 directory if its catalogue entry still exists. Verify against the manifest
 before returning to service.
+
+## Versions in the HTMX dataset view
+
+Open a dataset and expand **Versions & storage**. Storage is measured when
+the panel opens. Researchers can inspect and verify versions. Curators can
+capture manifests. Project owners can preserve and remove versions and view
+their budget. Server admins who can read the dataset can also adjust the limit
+here. Admins without data access use the workspace.
+
+![HTMX version panel for synthetic data](media/htmx-versions.png)
+
+**Manifest** reads the catalogue and shows checksums in pages of 20.
+**Verify** reads file contents and compares the source and retained version
+with the saved inventory. **Download SHA-256** exports the checksums in
+[GNU untagged binary format](https://www.gnu.org/software/coreutils/manual/coreutils.html#cksum-output-modes).
+Treat the file as sensitive because it contains relative paths.
+From the root of a clean copy, check a trusted export using
+
+```sh
+sha256sum --check --strict /path/to/manifest-HASH.sha256
+```
+
+This checks listed files. Use **Verify** for added files as well.
+Each record contains the lowercase hex SHA-256 digest, a space, an asterisk,
+the relative path and LF. Paths use UTF-8, slash separators, bytewise ordering
+and GNU escaping for backslashes, newlines and carriage returns. The SHA-256
+of this complete export identifies the snapshot contents independently of
+dataset name, host, user, label, parent and capture time. Renames change it.
+It identifies file paths and bytes and omits empty directories and permissions.
+
+The manifest hash links to
+`GET /api/v1/datasets/{ds_id}/manifests/{digest}`. Access still requires
+dataset permissions. The same address works while any active version of
+this dataset has identical contents. The endpoint returns the checksum file.
+Preserved data uses existing hard links and stays on the server.
+
+Back up the catalogue before upgrading to workspace_4. The migration adds
+a nullable manifest_sha256 column. New captures store their digest directly.
+Older rows remain unchanged. Resolving their hashes may scan older inventories
+in the database without reading the underlying image files.

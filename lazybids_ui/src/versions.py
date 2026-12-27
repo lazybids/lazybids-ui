@@ -150,6 +150,7 @@ def remove(db, source, snapshot_id, verify):
     version.removed = True
     version.preserved_id = None
     version.inventory = "{}"
+    version.manifest_sha256 = None
     access.audit(db, "snapshot.delete", source.project_id, source.id, target=str(snapshot_id))
     db.flush()
     if trash:
@@ -162,3 +163,14 @@ def remove(db, source, snapshot_id, verify):
         raise
     if trash:
         shutil.rmtree(trash)
+
+
+def checksum_file(inventory):
+    """Portable GNU sha256sum binary records in UTF-8 path order."""
+    lines = []
+    for entry in sorted(inventory["files"], key=lambda item: item["path"]):
+        name = entry["path"]
+        escaped = name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+        prefix = "\\" if name != escaped else ""
+        lines.append(f"{prefix}{entry['sha256']} *{escaped}\n")
+    return "".join(lines).encode("utf-8")
