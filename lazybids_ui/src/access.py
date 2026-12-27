@@ -42,6 +42,7 @@ class Snapshot(SQLModel, table=True):
     actor: str
     label: str
     inventory: str
+    preserved_id: int | None = None
 
 
 def grants(db, user):

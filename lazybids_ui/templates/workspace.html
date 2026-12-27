@@ -226,6 +226,9 @@
                 <a href="/api/v1/datasets/{{ d.id }}/validation">Basic checks</a> · <a href="/api/v1/datasets/{{ d.id }}/snapshots">History</a>
                 <form action="/api/v1/datasets/{{ d.id }}/snapshots" method="post">
                   <input name="label" placeholder="Manifest label" required>
+                  {% if d.project_id in owner_ids %}
+                    <label><input type="checkbox" name="preserve"> Keep a full copy in managed storage</label>
+                  {% endif %}
                   <button>Capture</button>
                 </form>
               {% endif %}

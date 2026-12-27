@@ -12,7 +12,12 @@ def upgrade(engine):
     with engine.begin() as conn:
         context = MigrationContext.configure(conn)
         revision = context.get_current_revision()
+        if revision == "workspace_2":
+            return
         if revision == "workspace_1":
+            ops = Operations(context)
+            ops.add_column("snapshot", Column("preserved_id", Integer, nullable=True))
+            ops.execute("UPDATE alembic_version SET version_num='workspace_2'")
             return
         if revision:
             raise RuntimeError(f"Unsupported catalogue revision {revision}")
@@ -35,4 +40,4 @@ def upgrade(engine):
             ops.execute(
                 "CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) PRIMARY KEY)"
             )
-            ops.execute("INSERT INTO alembic_version VALUES ('workspace_1')")
+            ops.execute("INSERT INTO alembic_version VALUES ('workspace_2')")
