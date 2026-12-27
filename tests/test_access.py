@@ -98,7 +98,6 @@ def test_browser_boundary(app, client):
 
 def test_issuer_config(monkeypatch):
     from fastapi import FastAPI
-
     from lazybids_ui.src.identity import configure
 
     monkeypatch.setenv("LAZYBIDS_MODE", "oidc")
@@ -130,9 +129,8 @@ def test_snapshots_and_paging(shared):
 
 
 def test_legacy_upgrade(tmp_path, app):
-    from sqlalchemy import create_engine, text
-
     from lazybids_ui.src.migrate import upgrade
+    from sqlalchemy import create_engine, text
 
     engine = create_engine(f"sqlite:///{tmp_path}/legacy.db")
     with engine.begin() as conn:
@@ -195,7 +193,6 @@ def test_browser_session(monkeypatch, app):
     from unittest.mock import AsyncMock, Mock
 
     from fastapi import Depends, FastAPI
-
     from lazybids_ui.src import identity
 
     config = dict(
@@ -281,7 +278,6 @@ def test_access_token_contract(monkeypatch, app):
     import jwt
     from cryptography.hazmat.primitives.asymmetric import rsa
     from fastapi import HTTPException
-
     from lazybids_ui.src import identity
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -306,3 +302,70 @@ def test_access_token_contract(monkeypatch, app):
         with pytest.raises(HTTPException) as result:
             verify(**changes)
         assert result.value.status_code == 401
+
+
+def test_preservation_requires_owner(shared):
+    form = {"label": "v1", "preserve": "on"}
+    url = "/api/v1/datasets/1/snapshots"
+    assert shared("curator").post(url, data=form).status_code == 404
+    assert shared("owner").post(url, data=form).status_code == 201
+    assert shared("other").get("/api/dataset/3").status_code == 404
+
+
+def test_read_old_voxels_over_http(server, client, tmp_path):
+    import numpy as np
+    import SimpleITK as sitk
+
+    from lazybids import connect
+
+    api = "/api/v1/datasets/1/snapshots"
+    result = client.post(api, data={"label": "baseline", "preserve": "on"})
+    assert result.status_code == 201
+    copy = result.json()["preserved_id"]
+    assert client.delete("/api/dataset/1").status_code == 409
+    image = tmp_path / "flat/sub-01/anat/sub-01_T1w.nii.gz"
+    sitk.WriteImage(sitk.GetImageFromArray(np.zeros((3, 4, 5), dtype=np.int16)), str(image))
+    remote = connect(server)
+    assert remote.get_dataset(ds_id=1).subjects["sub-01"].scans["sub-01_T1w"].numpy.max() == 0
+    before = remote.get_dataset(ds_name="flat", version="baseline")
+    assert before.subjects["sub-01"].scans["sub-01_T1w"].numpy.max() == 59
+    check = remote.verify_snapshot(1, result.json()["id"])
+    assert not check["matches"] and check["preserved_matches"]
+    assert client.delete(f"/api/dataset/{copy}").status_code == 200
+    with pytest.raises(ValueError, match="No preserved"):
+        remote.get_dataset(ds_id=1, version="baseline")
+
+
+def test_workspace_one_upgrade(app, tmp_path):
+    from lazybids_ui.src.migrate import upgrade
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(f"sqlite:///{tmp_path}/upgrade.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO alembic_version VALUES ('workspace_1')"))
+        conn.execute(text("CREATE TABLE snapshot (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO snapshot VALUES (1)"))
+    upgrade(engine)
+    upgrade(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT id,preserved_id FROM snapshot")).one() == (1, None)
+
+
+def test_preservation_rejects_drift(shared, monkeypatch, tmp_path):
+    from lazybids_ui.src import workspace
+
+    original = workspace.manifest
+
+    def changed(folder):
+        result = original(folder)
+        if "managed" in str(folder):
+            result["files"] = []
+        return result
+
+    monkeypatch.setattr(workspace, "manifest", changed)
+    client = shared("owner")
+    url = "/api/v1/datasets/1/snapshots"
+    assert client.post(url, data={"label": "v1", "preserve": "on"}).status_code == 409
+    assert client.get(url).json() == []
+    assert list((tmp_path / "managed").iterdir()) == []

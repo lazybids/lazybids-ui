@@ -4,7 +4,9 @@ import json
 import os
 import shutil
 import time
+import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import (
     APIRouter,
@@ -63,6 +65,7 @@ def dashboard(request: Request, db: Session = DB):
             "user": user,
             "projects": projects,
             "owners": owners,
+            "owner_ids": [p.id for p in owners],
             "members": members,
             "datasets": datasets,
             "editable": editable,
@@ -161,8 +164,49 @@ def validation(ds_id: int, db: Session = DB):
     return {"profile": "basic", "issues": validate(db.get(models.Dataset, ds_id).folder)}
 
 
+def preserve_files(db, source, label, inventory):
+    """Copy one complete study and verify the bytes before making it visible."""
+    base = os.getenv("LAZYBIDS_DATA_PATH")
+    if not base and not db.info["user"].local:
+        raise HTTPException(503, "Managed storage is not configured")
+    root = Path(base or "data").resolve()
+    if root.is_relative_to(Path(source.folder).resolve()):
+        raise HTTPException(422, "Version storage must be outside the study")
+    root.mkdir(parents=True, exist_ok=True)
+    total = sum(item["bytes"] for item in inventory["files"])
+    if total > shutil.disk_usage(root).free * 95 // 100:
+        raise HTTPException(507, "Insufficient space for this version")
+    destination = root / str(uuid.uuid4())
+    with TemporaryDirectory(dir=root) as staging:
+        tree = Path(staging) / "study"
+        shutil.copytree(source.folder, tree, symlinks=True)
+        if manifest(tree) != inventory:
+            raise HTTPException(409, "The study changed during preservation")
+        copy = models.Dataset(
+            name=f"{source.name} · {label}",
+            folder=str(destination),
+            project_id=source.project_id,
+            storage="managed",
+            state=models.JobStatus.SUCCESS,
+            icon=source.icon,
+            description=f"Preserved from dataset {source.id}",
+        )
+        db.add(copy)
+        db.flush()
+        tree.rename(destination)
+    audit(db, "preserve", source.project_id, source.id, target=str(copy.id))
+    return copy.id
+
+
 @router.post("/api/v1/datasets/{ds_id}/snapshots", status_code=201)
-def capture(ds_id: int, label: str = Form(min_length=1, max_length=100), db: Session = DB):
+def capture(
+    ds_id: int,
+    label: str = Form(min_length=1, max_length=100),
+    preserve: bool = Form(False),
+    db: Session = DB,
+):
+    if preserve:
+        require(db, db.get(models.Dataset, ds_id).project_id, "owner", ds_id)
     item = db.get(models.Dataset, ds_id)
     if item.state and item.state != models.JobStatus.SUCCESS:
         raise HTTPException(409, "Import not ready")
@@ -177,9 +221,15 @@ def capture(ds_id: int, label: str = Form(min_length=1, max_length=100), db: Ses
         label=label,
         inventory=json.dumps(inventory),
     )
+    if preserve:
+        snapshot.preserved_id = preserve_files(db, item, label, inventory)
     db.add(snapshot)
     db.commit()
-    return {"id": snapshot.id, "files": len(inventory["files"])}
+    return {
+        "id": snapshot.id,
+        "files": len(inventory["files"]),
+        "preserved_id": snapshot.preserved_id,
+    }
 
 
 @router.get("/api/v1/datasets/{ds_id}/snapshots")
@@ -222,4 +272,13 @@ def retry(ds_id: int, background_tasks: BackgroundTasks, db: Session = DB):
 def verify(ds_id: int, snapshot_id: int, db: Session = DB):
     saved = inventory(ds_id, snapshot_id, db)
     current = manifest(db.get(models.Dataset, ds_id).folder)
-    return {"matches": saved == current, "files": len(current["files"])}
+    result = {"matches": saved == current, "files": len(current["files"])}
+    snapshot = db.get(Snapshot, snapshot_id)
+    if snapshot.preserved_id:
+        copy = db.get(models.Dataset, snapshot.preserved_id)
+        if not copy or copy.project_id != snapshot.project_id:
+            raise HTTPException(409, "Preserved version missing")
+        if not db.info["user"].local:
+            access.check_tree(copy.folder, True)
+        result["preserved_matches"] = manifest(copy.folder) == saved
+    return result

@@ -2,10 +2,11 @@ import os
 from pathlib import Path
 from typing import Dict
 
-import lazybids
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from sqlmodel import Session, delete, select
+
+import lazybids
 
 from . import access, models
 from .models import get_ds
@@ -76,6 +77,18 @@ async def delete_dataset(ds_id: int, session: Session = Depends(models.get_db)):
     dataset = _record(session, ds_id)
     if dataset.state in (models.JobStatus.PENDING, models.JobStatus.RUNNING):
         raise HTTPException(409, "Wait for import to finish")
+    linked = session.exec(
+        select(access.Snapshot).where(
+            access.Snapshot.dataset_id == ds_id, access.Snapshot.preserved_id.is_not(None)
+        )
+    ).first()
+    if linked:
+        raise HTTPException(409, "Unregister preserved copies before removing their source")
+    for snapshot in session.exec(
+        select(access.Snapshot).where(access.Snapshot.preserved_id == ds_id)
+    ):
+        snapshot.preserved_id = None
+        session.add(snapshot)
     get_ds.cache_clear()
     session.exec(delete(access.Snapshot).where(access.Snapshot.dataset_id == ds_id))
     session.delete(dataset)
