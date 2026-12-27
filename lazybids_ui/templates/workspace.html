@@ -115,6 +115,23 @@
             form {
                 margin: 12px 0
             }
+            progress { accent-color: #73edcf; width: min(100%, 340px) }
+            .tree { margin: 15px 0; padding: 0 0 0 18px; list-style: none }
+            .tree li { position: relative; border-left: 2px solid #47748a; padding: 0 0 15px 24px }
+            .tree li:last-child { border-color: transparent; padding-bottom: 0 }
+            .tree li::before { content: ""; position: absolute; top: 0; left: -2px;
+                width: 18px; height: 13px; border: solid #47748a; border-width: 0 0 2px 2px;
+                border-radius: 0 0 0 8px }
+            .tree strong { color: #73edcf }
+            .tree summary { cursor: pointer; color: #ffba9b }
+            .tree button { background: #ffba9b }
+            .tree small { display: block }
+            .budget { padding: 14px 0; border-top: 1px solid #36506b }
+            .budget input { width: 15em; max-width: 100% }
+            @media (max-width: 650px) {
+                body, section { padding: 12px }
+                .tree { padding-left: 4px }
+            }
     </style>
   </head>
   <body>
@@ -156,6 +173,43 @@
           <button>Create project</button>
         </form>
       {% endif %}
+    </section>
+    <section>
+      <h2>Managed storage</h2>
+      <p>Linked sources are external. Shared files count once, against the oldest remaining managed dataset.</p>
+      {% for p in projects if user.admin or p.id in owner_ids %}
+        {% set report = reports[p.id] %}
+        <div class="budget">
+          <strong>{{ p.name }}</strong> · {{ readable(report.used_bytes) }} used
+          {% if report.detached_bytes %} · {{ readable(report.detached_bytes) }} retained outside catalogue{% endif %}
+          {% if not report.complete %} · Incomplete measurement{% endif %}
+          {% if p.budget_bytes is not none %}
+            of {{ readable(p.budget_bytes) }}
+            {% if report.complete %}
+              · {{ readable(report.remaining_bytes) }} available
+              {% if report.used_bytes > p.budget_bytes %} · Over budget{% endif %}
+              <div><progress aria-label="{{ p.name }} usage" value="{{ report.used_bytes }}" max="{{ p.budget_bytes or 1 }}"></progress></div>
+            {% endif %}
+          {% else %} · Unlimited{% endif %}
+          {% if user.admin %}
+            <form method="post" action="/admin/projects/{{ p.id }}/budget">
+              <label>Budget
+                <input type="number" name="budget_bytes" min="0" placeholder="Unlimited" value="{{ p.budget_bytes if p.budget_bytes is not none else '' }}">
+              </label>
+              <select name="unit" aria-label="Budget unit">
+                <option value="1">bytes</option>
+                <option value="1048576">MiB</option>
+                <option value="1073741824">GiB</option>
+                <option value="1099511627776">TiB</option>
+              </select>
+              <button>Save budget</button>
+              <small>Blank removes the limit. Zero blocks growth.</small>
+            </form>
+          {% endif %}
+        </div>
+      {% else %}
+        <small>Ask a project owner about available storage.</small>
+      {% endfor %}
     </section>
     {% if owners %}
       <section>
@@ -214,7 +268,14 @@
         {% for d in datasets %}
           <tr>
             <td>{{ d.name }}</td>
-            <td>{{ d.storage }}</td>
+            <td>{{ d.storage }}
+              {% if d.project_id in reports %}
+                {% set size = reports[d.project_id].datasets.get(d.id) %}
+                {% if size %}
+                  <br><small>{{ readable(size.full_bytes) }} full · {{ readable(size.effective_bytes) }} effective</small>
+                {% else %}<small>Unavailable</small>{% endif %}
+              {% endif %}
+            </td>
             <td>{{ d.state.value if d.state else 'Registered' }}</td>
             <td>
               {% if d.id in editable %}
@@ -224,19 +285,66 @@
                   </form>
                 {% endif %}
                 <a href="/api/v1/datasets/{{ d.id }}/validation">Basic checks</a> · <a href="/api/v1/datasets/{{ d.id }}/snapshots">History</a>
+                {% if d.id not in copies %}
                 <form action="/api/v1/datasets/{{ d.id }}/snapshots" method="post">
+                  <input type="hidden" name="dashboard" value="true">
+                  <select name="parent_id" aria-label="Parent version">
+                    <option value="">Latest active version</option>
+                    <option value="0">New root</option>
+                    {% for v in versions if v.dataset_id == d.id and not v.removed %}
+                      <option value="{{ v.id }}">From #{{ v.id }} · {{ v.label }}</option>
+                    {% endfor %}
+                  </select>
                   <input name="label" placeholder="Manifest label" required>
                   {% if d.project_id in owner_ids %}
-                    <label><input type="checkbox" name="preserve"> Keep a full copy in managed storage</label>
+                    <label><input type="checkbox" name="preserve"> Preserve files · reuse unchanged content</label>
                   {% endif %}
                   <button>Capture</button>
                 </form>
+                {% endif %}
               {% endif %}
             </td>
           </tr>
         {% endfor %}
       </table>
     </section>
+    {% for d in datasets if d.id in trees %}
+      <section id="versions-{{ d.id }}">
+        <h2>{{ d.name }} · Version tree</h2>
+        <p>Each capture reads the current source. The parent records lineage. Removing a version leaves its descendants intact.</p>
+        <ul class="tree">
+          {% for v in trees[d.id].get(None, []) recursive %}
+            <li>
+              {% if v.removed %}
+                <small>#{{ v.id }} · Removed</small>
+              {% else %}
+                <strong>● #{{ v.id }} · {{ v.label }}</strong>
+                {% if v.preserved_id %}
+                  <a href="/html/dataset/{{ v.preserved_id }}">Open dataset #{{ v.preserved_id }}</a>
+                  {% set size = reports[d.project_id].datasets.get(v.preserved_id) %}
+                  {% if size %}
+                    <small>{{ readable(size.full_bytes) }} full · {{ readable(size.effective_bytes) }} effective · {{ readable(size.exclusive_bytes) }} exclusive</small>
+                  {% endif %}
+                {% else %} · Manifest only{% endif %}
+                <a href="/api/v1/datasets/{{ d.id }}/snapshots/{{ v.id }}/verify">Verify</a>
+                {% if d.project_id in owner_ids %}
+                  <details>
+                    <summary>Remove version</summary>
+                    <form method="post" action="/admin/datasets/{{ d.id }}/snapshots/{{ v.id }}/remove">
+                      <label>Permanent removal. Enter {{ v.id }} to confirm
+                        <input required name="confirm" size="5" autocomplete="off">
+                      </label>
+                      <button>Delete version</button>
+                    </form>
+                  </details>
+                {% endif %}
+              {% endif %}
+              {% if v.id in trees[d.id] %}<ul class="tree">{{ loop(trees[d.id][v.id]) }}</ul>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endfor %}
     {% if storage %}
       <section>
         <h2>Server</h2>

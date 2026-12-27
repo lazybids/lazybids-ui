@@ -4,9 +4,7 @@ import json
 import os
 import shutil
 import time
-import uuid
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from fastapi import (
     APIRouter,
@@ -19,9 +17,10 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse
 from lazybids.provenance import manifest, validate
+from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
-from . import access, models
+from . import access, models, storage, versions
 from .access import Audit, Membership, Project, Snapshot, allowed, audit, require
 from .html_api import templates
 
@@ -58,10 +57,36 @@ def dashboard(request: Request, db: Session = DB):
     )
     root = Path(os.getenv("LAZYBIDS_DATA_PATH", "data")).resolve()
     stats = shutil.disk_usage(root if root.exists() else root.parent) if user.admin else None
+    reports = {
+        p.id: storage.usage(db, p, include_linked=True)
+        for p in projects
+        if user.admin or allowed(db, p.id, "researcher")
+    }
+    history_rows = db.exec(
+        select(Snapshot)
+        .options(defer(Snapshot.inventory))
+        .where(
+            Snapshot.dataset_id.in_(
+                [d.id for d in datasets if allowed(db, d.project_id, "researcher")]
+            )
+        )
+        .order_by(Snapshot.id)
+    ).all()
+    trees = {}
+    copies = set()
+    for row in history_rows:
+        trees.setdefault(row.dataset_id, {}).setdefault(row.parent_id, []).append(row)
+        if row.preserved_id:
+            copies.add(row.preserved_id)
     return templates.TemplateResponse(
         request,
         "workspace.html",
         {
+            "reports": reports,
+            "trees": trees,
+            "copies": copies,
+            "versions": history_rows,
+            "readable": storage.readable,
             "user": user,
             "projects": projects,
             "owners": owners,
@@ -164,38 +189,72 @@ def validation(ds_id: int, db: Session = DB):
     return {"profile": "basic", "issues": validate(db.get(models.Dataset, ds_id).folder)}
 
 
-def preserve_files(db, source, label, inventory):
-    """Copy one complete study and verify the bytes before making it visible."""
-    base = os.getenv("LAZYBIDS_DATA_PATH")
-    if not base and not db.info["user"].local:
-        raise HTTPException(503, "Managed storage is not configured")
-    root = Path(base or "data").resolve()
-    if root.is_relative_to(Path(source.folder).resolve()):
-        raise HTTPException(422, "Version storage must be outside the study")
-    root.mkdir(parents=True, exist_ok=True)
-    total = sum(item["bytes"] for item in inventory["files"])
-    if total > shutil.disk_usage(root).free * 95 // 100:
-        raise HTTPException(507, "Insufficient space for this version")
-    destination = root / str(uuid.uuid4())
-    with TemporaryDirectory(dir=root) as staging:
-        tree = Path(staging) / "study"
-        shutil.copytree(source.folder, tree, symlinks=True)
-        if manifest(tree) != inventory:
-            raise HTTPException(409, "The study changed during preservation")
-        copy = models.Dataset(
-            name=f"{source.name} · {label}",
-            folder=str(destination),
-            project_id=source.project_id,
-            storage="managed",
-            state=models.JobStatus.SUCCESS,
-            icon=source.icon,
-            description=f"Preserved from dataset {source.id}",
-        )
-        db.add(copy)
-        db.flush()
-        tree.rename(destination)
-    audit(db, "preserve", source.project_id, source.id, target=str(copy.id))
-    return copy.id
+@router.post("/admin/projects/{project_id}/budget")
+def budget(
+    project_id: int,
+    unit: int = Form(1),
+    budget_bytes: int | None = Form(None, ge=0, le=2**63 - 1),
+    db: Session = DB,
+):
+    if not db.info["user"].admin:
+        raise HTTPException(403)
+    if unit not in (1, 2**20, 2**30, 2**40):
+        raise HTTPException(422, "Unknown budget unit")
+    if budget_bytes is not None:
+        budget_bytes *= unit
+        if budget_bytes >= 2**63:
+            raise HTTPException(422, "Budget too large")
+    project = storage.lock_project(db, project_id)
+    if not project:
+        raise HTTPException(404)
+    if (
+        budget_bytes is not None
+        and db.exec(
+            select(models.Dataset.id).where(
+                models.Dataset.project_id == project_id,
+                models.Dataset.state.in_([models.JobStatus.RUNNING, models.JobStatus.PENDING]),
+            )
+        ).first()
+    ):
+        raise HTTPException(409, "Wait for active downloads to finish")
+    project.budget_bytes = budget_bytes
+    audit(db, "storage.budget", project_id, target=str(budget_bytes))
+    db.commit()
+    return RedirectResponse("/admin", 303)
+
+
+@router.get("/api/v1/projects/{project_id}/storage")
+def project_storage(project_id: int, db: Session = DB):
+    if not db.info["user"].admin:
+        require(db, project_id, "owner")
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404)
+    result = storage.usage(db, project, include_linked=True)
+    if not allowed(db, project_id, "owner"):
+        result.pop("datasets")
+    return result
+
+
+@router.get("/api/v1/datasets/{ds_id}/storage")
+def dataset_storage(ds_id: int, db: Session = DB):
+    item = db.get(models.Dataset, ds_id)
+    report = storage.usage(db, db.get(Project, item.project_id), include_linked=True)
+    return {"storage": item.storage, "size": report["datasets"][ds_id]}
+
+
+@router.delete("/api/v1/datasets/{ds_id}/snapshots/{snapshot_id}")
+def delete_version(ds_id: int, snapshot_id: int, db: Session = DB):
+    versions.remove(db, db.get(models.Dataset, ds_id), snapshot_id, manifest)
+    return {"removed": snapshot_id}
+
+
+@router.post("/admin/datasets/{ds_id}/snapshots/{snapshot_id}/remove")
+def remove_version(ds_id: int, snapshot_id: int, confirm: int = Form(), db: Session = DB):
+    if confirm != snapshot_id:
+        raise HTTPException(422, "Enter the version number to confirm")
+    delete_version(ds_id, snapshot_id, db)
+    return RedirectResponse("/admin", 303)
 
 
 @router.post("/api/v1/datasets/{ds_id}/snapshots", status_code=201)
@@ -203,11 +262,28 @@ def capture(
     ds_id: int,
     label: str = Form(min_length=1, max_length=100),
     preserve: bool = Form(False),
+    parent_id: int | None = Form(None, ge=0),
+    dashboard: bool = Form(False),
     db: Session = DB,
 ):
     if preserve:
         require(db, db.get(models.Dataset, ds_id).project_id, "owner", ds_id)
     item = db.get(models.Dataset, ds_id)
+    storage.lock_project(db, item.project_id)
+    if db.exec(select(Snapshot.id).where(Snapshot.preserved_id == ds_id)).first():
+        raise HTTPException(409, "Branch from the original dataset")
+    if parent_id is None:
+        parent_id = db.exec(
+            select(Snapshot.id)
+            .where(Snapshot.dataset_id == ds_id, Snapshot.removed.is_(False))
+            .order_by(Snapshot.id.desc())
+        ).first()
+    if parent_id:
+        parent = db.get(Snapshot, parent_id)
+        if not parent or parent.removed or parent.dataset_id != ds_id:
+            raise HTTPException(422, "Invalid parent version")
+    if not Path(item.folder).is_dir():
+        raise HTTPException(409, "Dataset unavailable")
     if item.state and item.state != models.JobStatus.SUCCESS:
         raise HTTPException(409, "Import not ready")
     try:
@@ -220,14 +296,28 @@ def capture(
         actor=db.info["user"].subject,
         label=label,
         inventory=json.dumps(inventory),
+        parent_id=parent_id or None,
     )
     if preserve:
-        snapshot.preserved_id = preserve_files(db, item, label, inventory)
+        try:
+            copy = versions.preserve(db, item, label, inventory, manifest)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(409, "Could not preserve and verify this study") from exc
+        snapshot.preserved_id = copy.id
     db.add(snapshot)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        if preserve:
+            shutil.rmtree(copy.folder)
+        raise
+    if dashboard:
+        return RedirectResponse("/admin", 303)
     return {
         "id": snapshot.id,
         "files": len(inventory["files"]),
+        "parent_id": snapshot.parent_id,
+        "full_bytes": sum(f["bytes"] for f in inventory["files"]),
         "preserved_id": snapshot.preserved_id,
     }
 
@@ -236,8 +326,12 @@ def capture(
 def snapshots(ds_id: int, db: Session = DB):
     return [
         s.model_dump(exclude={"inventory"})
+        | {"full_bytes": sum(f["bytes"] for f in json.loads(s.inventory)["files"])}
         for s in db.exec(
-            select(Snapshot).where(Snapshot.dataset_id == ds_id).order_by(Snapshot.id.desc())
+            select(Snapshot)
+            .where(Snapshot.dataset_id == ds_id, Snapshot.removed.is_(False))
+            .order_by(Snapshot.id.desc())
+            .execution_options(yield_per=1)
         )
     ]
 
@@ -245,7 +339,7 @@ def snapshots(ds_id: int, db: Session = DB):
 @router.get("/api/v1/datasets/{ds_id}/snapshots/{snapshot_id}")
 def inventory(ds_id: int, snapshot_id: int, db: Session = DB):
     snapshot = db.get(Snapshot, snapshot_id)
-    if not snapshot or snapshot.dataset_id != ds_id:
+    if not snapshot or snapshot.removed or snapshot.dataset_id != ds_id:
         raise HTTPException(404)
     return json.loads(snapshot.inventory)
 
@@ -253,6 +347,7 @@ def inventory(ds_id: int, snapshot_id: int, db: Session = DB):
 @router.post("/admin/datasets/{ds_id}/retry")
 def retry(ds_id: int, background_tasks: BackgroundTasks, db: Session = DB):
     item = db.get(models.Dataset, ds_id)
+    storage.check_budget(db, storage.lock_project(db, item.project_id), None)
     if not item.OpenNeuroID or item.storage != "managed" or item.state != models.JobStatus.FAILURE:
         raise HTTPException(409, "Only failed managed downloads can be retried")
     item.state = models.JobStatus.PENDING

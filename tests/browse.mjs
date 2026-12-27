@@ -25,6 +25,20 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("canvas[data-loaded]").length === 2);
   await page.locator("#multiplanar").check();
   await page.locator("#SyncToggle").uncheck();
+  await page.goto(origin + "/admin");
+  await page.locator("[name=budget_bytes]").fill("12");
+  await page.getByLabel("Budget unit").selectOption(String(2 ** 30));
+  await page.getByText("Save budget").click();
+  await page.getByText(/12.00 GiB available/).waitFor();
+  await page.locator("[name=label]").first().fill("Baseline");
+  await page.locator("[name=preserve]").first().check();
+  await page.getByText("Capture", {exact: true}).first().click();
+  const tree = page.locator("#versions-1");
+  await tree.getByText(/Baseline/).waitFor();
+  await tree.getByText("Remove version").click();
+  await tree.locator("[name=confirm]").fill("1");
+  await tree.getByText("Delete version").click();
+  await tree.getByText(/Removed/).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
