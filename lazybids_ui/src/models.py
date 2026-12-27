@@ -1,3 +1,4 @@
+import errno
 import functools
 import os
 import shutil
@@ -127,6 +128,14 @@ class DatasetCreate(BaseModel):
         )
 
 
+def check_zip_size(size, free):
+    limit = int(os.getenv("LAZYBIDS_MAX_ZIP_GIB", "0"))
+    if limit and size > limit * 2**30:
+        raise HTTPException(413, f"Uncompressed dataset exceeds {limit} GiB")
+    if size > free * 95 // 100:
+        raise HTTPException(507, "Insufficient disk space to extract the dataset")
+
+
 def extract_dataset(archive, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -134,8 +143,8 @@ def extract_dataset(archive, destination):
             root = Path(tmp).resolve()
             if "dataset_description.json" not in source.namelist():
                 raise HTTPException(422, "Expected dataset_description.json at ZIP root")
-            if sum(item.file_size for item in source.infolist()) > 2**30:
-                raise HTTPException(413, "For datasets over 1 GiB use a server folder")
+            size = sum(item.file_size for item in source.infolist())
+            check_zip_size(size, shutil.disk_usage(root).free)
             for item in source.infolist():
                 if item.is_dir():
                     continue
@@ -151,6 +160,11 @@ def extract_dataset(archive, destination):
             root.rename(destination)
     except (BadZipFile, FileExistsError, NotADirectoryError) as exc:
         raise HTTPException(422, "Invalid ZIP file") from exc
+    except OSError as exc:
+        # Other imports may have consumed space since the initial check.
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "Disk full during extraction") from exc
+        raise
 
 
 SQLModel.metadata.create_all(engine)

@@ -42,8 +42,12 @@ the database, import folder and number of cached studies.
 To try the examples, run `poetry run python ../lazybids/examples/synthetic.py`
 from the UI repository before the single and longitudinal folders exist. Register either resulting folder via **Create new**.
 Removing an entry from the catalogue preserves all files, including managed copies.
-ZIP imports require dataset_description.json at the root and allow up to 1 GiB
-uncompressed. Use a server folder for larger studies.
+ZIP imports require dataset_description.json at the root. By default the extracted
+files may occupy up to 95% of the free space in the import directory at the start
+of extraction. Set LAZYBIDS_MAX_ZIP_GIB to a positive integer to impose an additional
+uncompressed size limit in GiB. Zero (the default) disables that extra limit.
+Allow temporary storage for the uploaded archive as well. A reverse proxy may
+apply its own request size and timeout limits.
 
 ## Tests and builds
 

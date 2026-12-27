@@ -184,3 +184,21 @@ def test_zip_rejects_parent_paths(app, tmp_path):
     with pytest.raises(HTTPException, match="Invalid archive path"):
         extract_dataset(archive, tmp_path / "import")
     assert not list(tmp_path.iterdir())
+
+
+def test_zip_capacity(app, monkeypatch):
+    from fastapi import HTTPException
+    from lazybids_ui.src.models import check_zip_size
+
+    gib = 2**30
+    monkeypatch.delenv("LAZYBIDS_MAX_ZIP_GIB", raising=False)
+    check_zip_size(95 * gib, free=100 * gib)
+    with pytest.raises(HTTPException) as full:
+        check_zip_size(95 * gib + 1, free=100 * gib)
+    assert full.value.status_code == 507
+
+    monkeypatch.setenv("LAZYBIDS_MAX_ZIP_GIB", "20")
+    check_zip_size(20 * gib, free=100 * gib)
+    with pytest.raises(HTTPException) as limited:
+        check_zip_size(20 * gib + 1, free=100 * gib)
+    assert limited.value.status_code == 413

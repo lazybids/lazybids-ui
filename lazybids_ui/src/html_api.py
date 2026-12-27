@@ -106,7 +106,7 @@ async def dataset_card(request: Request, ds_id: int, session: Session = Depends(
 
 
 @router.post("/datasets/create", response_class=HTMLResponse)
-async def create_dataset(
+def create_dataset(
     request: Request,
     background_tasks: BackgroundTasks,
     name: str = Form(...),
