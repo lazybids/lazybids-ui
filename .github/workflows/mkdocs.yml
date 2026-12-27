@@ -1,38 +1,48 @@
-name: ci
+name: ci 
 on:
   push:
     branches:
-      - master
+      - master 
       - main
 permissions:
   contents: write
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: lazybids-ui
     steps:
-      - uses: actions/checkout@v6
-        with:
-          path: lazybids-ui
-      - uses: actions/checkout@v6
-        with:
-          repository: lazybids/lazybids
-          path: lazybids
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - run: npm ci
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: pipx install poetry==2.5.3
-      - run: poetry install
-      - name: Generate OpenAPI
+      - uses: actions/checkout@v4
+      - name: Configure Git Credentials
         run: |
-          poetry run python -c "import json; from lazybids_ui.main import app; print(json.dumps(app.openapi(), indent=2))" > docs/openapi.json
-      - run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          poetry run mkdocs gh-deploy --force
+      - uses: actions/setup-python@v4
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+          installer-parallel: true
+      - name: Load cached venv
+        id: cached-poetry-dependencies
+        uses: actions/cache@v3
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
+      - name: Install dependencies
+        if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
+        run: poetry install --no-interaction --no-root
+      - run: echo "cache_id=$(date --utc '+%V')" >> $GITHUB_ENV 
+      - name: Generate OpenAPI JSON
+        run: |
+          cd lazybids_ui
+          poetry run fastapi dev &
+          sleep 15  # Wait for the server to start
+          wget http://localhost:8000/openapi.json -O ../docs/openapi.json
+          kill %1  # Kill the background FastAPI process
+      - uses: actions/cache@v4
+        with:
+          key: poetry run mkdocs-material-${{ env.cache_id }}
+          path: .cache
+          restore-keys: |
+            mkdocs-material-
+      - run: poetry run mkdocs gh-deploy --force
