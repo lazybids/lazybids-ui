@@ -163,24 +163,86 @@ immutable archive, de-identification pipeline or long-term audit store.
 
 [![Watch the versioning preview](media/versions.jpg)](media/versions.mp4)
 
-The default capture is a manifest. Project owners can tick **Keep a full copy
-in managed storage** in the Workspace or send a form with `preserve=true` and
-`label=baseline` to `POST /api/v1/datasets/1/snapshots`. This copies the entire
-study tree, including hidden files. Review its contents before capture. The
-storage location must be outside the study. Use a dedicated managed root with
-enough space for a full copy. The operation reads the source to create a
-manifest, copies the files and hashes the result before registration. Quiesce
-writers first. Long requests may need a higher proxy timeout.
+A curator can record a manifest of relative names, file lengths and SHA-256
+digests. It can detect drift. Recovering a previous file requires a preserved
+version or a separate backup.
 
-A successful copy is a separate dataset under the same project permissions.
-Select it directly in the browser or use the Python client's version argument.
-The verification response compares the source (`matches`) and, if retained,
-the copy (`preserved_matches`) with the original manifest. Restrict changes
-to managed storage. This is a verified copy, without filesystem immutability.
-An interrupted database commit after the file move may leave an unregistered
-folder. Reconcile managed directories against the catalogue before cleanup.
+An owner can select **Preserve files** in the workspace or submit
+`label=baseline&preserve=true` to `POST /api/v1/datasets/1/snapshots`.
+Each capture reads the current source, including hidden files. Stop writers
+first. Choose an active parent from this dataset, omit `parent_id` for the
+latest active node or set it to zero for a new root. This records lineage.
+Selecting a parent does not check it out or modify the source.
 
-Unregistering a copy clears the version link but preserves its physical files.
-Unregister copies before removing their source. A workspace_1 database receives
-a nullable link column on upgrade to workspace_2. Existing captures remain
-manifest-only. As with the first migration, save a full backup before upgrading.
+![Branching history for synthetic data](media/tree.png)
+
+The service copies each distinct new file into a staging tree, marks it
+read-only and reuses matching content via hard links within this source's
+preserved history. The working directory stays independent. A new name for
+unchanged content costs a directory entry. Changing one byte of a large image
+requires storing the entire changed file. Capture hashes all source files and
+verifies the staged contents before publication. Empty directories, timestamps
+and permissions are outside the manifest. Use a private managed filesystem
+supporting hard links and a stable service account. Symbolic links are refused.
+
+Open a preserved dataset directly or use the Python client's version argument.
+The verify endpoint compares both the current source and the preserved copy
+against the stored manifest. File-level SHA-256 is portable. An IPFS UnixFS
+CID would also depend on import settings and the block tree.
+
+### Retiring a version
+
+The owner can enter the version number in **Remove version** or call
+`DELETE /api/v1/datasets/1/snapshots/2`. This permanently drops that
+manifest and its verified preserved directory, leaving a small lineage record
+and an audit event. The API lists active versions, so a deleted parent ID may
+be absent. Hard links keep shared bytes alive until the last name disappears.
+The working dataset and subsequent versions retain their files. Unexpected
+contents or overlapping registered paths block removal. Remove preserved
+versions through history before unregistering the source.
+
+### Project storage
+
+![Admin budget and owner view of usage](media/budget.png)
+
+The server admin sets an integer budget in bytes, MiB, GiB or TiB. Blank
+means unlimited. Zero prevents growth. Lowering a limit leaves existing data
+intact. Owners can see usage and retire versions. Server administration alone
+does not grant access to data.
+
+* **Full** counts bytes under each file name.
+* **Effective** counts each device and inode once, assigned to the oldest
+  remaining managed dataset by ID. The charge moves when that entry disappears.
+* **Exclusive** counts bytes whose hard links all belong to this dataset.
+  That estimates the content a version removal releases.
+
+For example, a 100 GiB preserved study followed by a revision replacing a
+2 GiB file with another 2 GiB file costs 102 GiB in managed file content.
+Deleting the first version leaves 100 GiB. External linked sources are shown
+separately and do not consume this budget.
+
+Use `GET /api/v1/datasets/1/storage` for size metadata and
+`GET /api/v1/projects/1/storage` for project totals. The budget counts managed
+imports and preserved files. Unregistered managed imports continue to count
+while present on disk. A capped project accepts measurable ZIPs and folder
+copies. OpenNeuro downloads and retries of unknown size require an uncapped
+project. A project row lock serializes admission. Exceeding capacity gives 507.
+
+### Operational limits
+
+This is file-content accounting. It excludes database rows, temporary uploads,
+filesystem overhead, compression and sparse allocation. Keep disk monitoring
+and separate backups. Reporting scans metadata and costs time proportional to
+file count. Snapshots still read all bytes and long requests may time out.
+
+Back up the database and storage together before the workspace_3 upgrade.
+Old captures appear as roots and writable legacy copies remain separate.
+Previously unregistered directories cannot be attributed automatically.
+Restrict write access to the service. In-place changes to a shared inode
+affect every referencing version. Hard links provide no independent backup.
+
+A database transaction and a filesystem rename cannot commit atomically.
+After an interruption stop writes and reconcile catalogue paths, UUID
+directories and any .removed-UUID directory before cleanup. Restore a renamed
+directory if its catalogue entry still exists. Verify against the manifest
+before returning to service.

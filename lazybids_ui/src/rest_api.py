@@ -8,7 +8,7 @@ from sqlmodel import Session, delete, select
 
 import lazybids
 
-from . import access, models
+from . import access, models, storage
 from .models import get_ds
 
 router = APIRouter(prefix="/api")
@@ -77,20 +77,22 @@ async def delete_dataset(ds_id: int, session: Session = Depends(models.get_db)):
     dataset = _record(session, ds_id)
     if dataset.state in (models.JobStatus.PENDING, models.JobStatus.RUNNING):
         raise HTTPException(409, "Wait for import to finish")
+    storage.lock_project(session, dataset.project_id)
     linked = session.exec(
         select(access.Snapshot).where(
             access.Snapshot.dataset_id == ds_id, access.Snapshot.preserved_id.is_not(None)
         )
     ).first()
     if linked:
-        raise HTTPException(409, "Unregister preserved copies before removing their source")
-    for snapshot in session.exec(
-        select(access.Snapshot).where(access.Snapshot.preserved_id == ds_id)
-    ):
-        snapshot.preserved_id = None
-        session.add(snapshot)
+        raise HTTPException(409, "Remove preserved versions from the source history first")
+    if session.exec(
+        select(access.Snapshot.id).where(access.Snapshot.preserved_id == ds_id)
+    ).first():
+        raise HTTPException(409, "Remove this version from the source history")
     get_ds.cache_clear()
     session.exec(delete(access.Snapshot).where(access.Snapshot.dataset_id == ds_id))
+    if dataset.storage == "managed":
+        session.add(access.DetachedStorage(project_id=dataset.project_id, folder=dataset.folder))
     session.delete(dataset)
     session.commit()
     return JSONResponse(status_code=200, content={"status": "success"})

@@ -2,22 +2,31 @@
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Column, Integer, String, inspect
+from sqlalchemy import BigInteger, Boolean, Column, Integer, String, inspect, text
 from sqlmodel import Session, SQLModel, select
 
-from .access import Project
+from .access import DetachedStorage, Project
 
 
 def upgrade(engine):
     with engine.begin() as conn:
         context = MigrationContext.configure(conn)
         revision = context.get_current_revision()
-        if revision == "workspace_2":
+        if revision == "workspace_3":
             return
         if revision == "workspace_1":
             ops = Operations(context)
             ops.add_column("snapshot", Column("preserved_id", Integer, nullable=True))
-            ops.execute("UPDATE alembic_version SET version_num='workspace_2'")
+        if revision in ("workspace_1", "workspace_2"):
+            ops = Operations(context)
+            ops.add_column("snapshot", Column("parent_id", Integer))
+            ops.add_column(
+                "snapshot", Column("removed", Boolean, nullable=False, server_default=text("false"))
+            )
+            DetachedStorage.__table__.create(conn, checkfirst=True)
+            if inspect(conn).has_table("project"):
+                ops.add_column("project", Column("budget_bytes", BigInteger))
+            ops.execute("UPDATE alembic_version SET version_num='workspace_3'")
             return
         if revision:
             raise RuntimeError(f"Unsupported catalogue revision {revision}")
@@ -40,4 +49,4 @@ def upgrade(engine):
             ops.execute(
                 "CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) PRIMARY KEY)"
             )
-            ops.execute("INSERT INTO alembic_version VALUES ('workspace_2')")
+            ops.execute("INSERT INTO alembic_version VALUES ('workspace_3')")

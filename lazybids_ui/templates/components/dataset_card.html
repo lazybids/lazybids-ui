@@ -1,3 +1,13 @@
+{% macro size_badge() %}
+  <div class="m-4 text-sm">
+    {% if size %}
+      {{ readable(size.full_bytes) }} full · {{ readable(size.exclusive_bytes) }} exclusive
+    {% else %}
+      Size unavailable
+    {% endif %}
+  </div>
+{% endmacro %}
+
 {% macro edit_button(ds_id) %}
   <button
     class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2"
@@ -18,7 +28,7 @@
 {% elif not dataset.state or dataset.state.value == 'SUCCESS' %}
   <div id="card_{{ ds_id }}" class="card w-64 bg-neutral shadow-xl relative">
     {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
-    <div class="badge badge-secondary m-4">{{ size }}GB</div>
+    {{ size_badge() }}
     <a
       hx-get="/html/dataset/{{ ds_id }}"
       hx-target="#main_view"
@@ -52,7 +62,7 @@
 {% elif dataset.state.value == 'FAILURE' %}
   <div id="card_{{ ds_id }}" class="card w-64 bg-neutral shadow-xl relative">
     {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
-    <div class="badge badge-secondary m-4">{{ size }}GB</div>
+    {{ size_badge() }}
     <figure>{{ dataset.icon|safe }}</figure>
     <div class="card-body">
       <h2 class="card-title">
@@ -79,7 +89,7 @@
     id="card_{{ ds_id }}"
   >
     {% if can_edit %}{{ edit_button(ds_id) }}{% endif %}
-    <div class="badge badge-secondary m-4">{{ size }}GB</div>
+    {{ size_badge() }}
     <figure>{{ dataset.icon|safe }}</figure>
     <div class="card-body">
       <h2 class="card-title">

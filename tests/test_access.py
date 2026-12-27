@@ -331,7 +331,8 @@ def test_read_old_voxels_over_http(server, client, tmp_path):
     assert before.subjects["sub-01"].scans["sub-01_T1w"].numpy.max() == 59
     check = remote.verify_snapshot(1, result.json()["id"])
     assert not check["matches"] and check["preserved_matches"]
-    assert client.delete(f"/api/dataset/{copy}").status_code == 200
+    assert client.delete(f"/api/dataset/{copy}").status_code == 409
+    assert client.delete(api + "/1").status_code == 200
     with pytest.raises(ValueError, match="No preserved"):
         remote.get_dataset(ds_id=1, version="baseline")
 
@@ -369,3 +370,187 @@ def test_preservation_rejects_drift(shared, monkeypatch, tmp_path):
     assert client.post(url, data={"label": "v1", "preserve": "on"}).status_code == 409
     assert client.get(url).json() == []
     assert list((tmp_path / "managed").iterdir()) == []
+
+
+def test_branch_prune_and_reassign(shared, tmp_path):
+    from pathlib import Path
+    from lazybids_ui.src import models
+
+    api = "/api/v1/datasets/1/snapshots"
+    client = shared("owner")
+    source = tmp_path / "flat/notes.txt"
+    source.write_text("before")
+
+    def capture(label, **options):
+        result = client.post(api, data={"label": label, "preserve": "on", **options})
+        assert result.status_code == 201
+        return result.json()
+
+    first = capture("first")
+    source.write_text("after")
+    middle = capture("middle")
+    last = capture("last")
+    branch = capture("alternative", parent_id=first["id"])
+    assert last["parent_id"] == middle["id"]
+    assert branch["parent_id"] == first["id"]
+    with Session(models.engine) as db:
+
+        def folder(version):
+            return Path(db.get(models.Dataset, version["preserved_id"]).folder)
+
+        old, removed, kept = map(folder, [first, middle, last])
+    assert (old / "notes.txt").read_text() == "before"
+    assert (kept / "notes.txt").samefile(removed / "notes.txt")
+    assert not (kept / "notes.txt").samefile(source)
+    assert (old / "dataset_description.json").samefile(kept / "dataset_description.json")
+    url = f"/api/v1/datasets/{last['preserved_id']}/storage"
+    assert client.get(url).json()["size"]["effective_bytes"] == 0
+    assert "Version tree" in client.get("/admin").text
+    assert shared("curator").delete(api + "/2").status_code == 404
+    assert shared("owner").delete(api + "/2").status_code == 200
+    assert not removed.exists()
+    assert client.get(api + "/2").status_code == 404
+    assert client.delete(api + "/2").status_code == 404
+    assert client.get(api + "/3/verify").json()["preserved_matches"]
+    assert client.get(url).json()["size"]["effective_bytes"] == len("after")
+    assert client.post(api, data={"label": "bad", "parent_id": 2}).status_code == 422
+    assert client.delete(api + "/1").status_code == 200
+    assert client.get(api + "/4/verify").json()["preserved_matches"]
+    assert source.read_text() == "after"
+    assert "#2 · Removed" in client.get("/admin").text
+
+
+def test_project_storage_budget(shared, tmp_path):
+    budget = "/admin/projects/1/budget"
+    usage = "/api/v1/projects/1/storage"
+    api = "/api/v1/datasets/1/snapshots"
+    form = {"label": "v", "preserve": "true"}
+    assert shared("owner").post(budget, data={"budget_bytes": 0}).status_code == 403
+    assert shared("researcher").get(usage).status_code == 404
+    admin = shared("admin")
+    assert admin.post(budget, data={"budget_bytes": -1}).status_code == 422
+    assert admin.post(budget, data={"budget_bytes": 0}).status_code == 200
+    assert "datasets" not in admin.get(usage).json()
+    owner = shared("owner")
+    assert owner.get(usage).json()["used_bytes"] == 0
+    assert owner.post(api, data=form).status_code == 507
+    assert owner.get(api).json() == []
+    assert owner.post(api, data={"label": "inventory"}).status_code == 201
+    assert (
+        owner.post(
+            "/html/datasets/create", data={"name": "download", "DatabaseID": "ds123456"}
+        ).status_code
+        == 409
+    )
+    assert shared("admin").post(budget, data={"budget_bytes": 2**40}).status_code == 200
+    assert shared("owner").post(api, data=form).status_code == 201
+    used = owner.get(usage).json()["used_bytes"]
+    assert 0 < used < 2**40
+    shared("admin").post(budget, data={"budget_bytes": used})
+    assert shared("owner").post(api, data=form).status_code == 201
+    (tmp_path / "flat/new.txt").write_text("extra")
+    assert owner.post(api, data=form).status_code == 507
+    assert owner.get(usage).json()["remaining_bytes"] == 0
+    assert shared("admin").post(budget, data={"budget_bytes": ""}).status_code == 200
+    assert shared("owner").get(usage).json()["budget_bytes"] is None
+
+
+def test_budget_blocks_managed_imports(client, tmp_path, monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    target = tmp_path / "storage"
+    monkeypatch.setenv("LAZYBIDS_DATA_PATH", str(target))
+    client.post("/admin/projects/1/budget", data={"budget_bytes": 1})
+    create = "/html/datasets/create"
+    data = {"name": "study", "CopyFolder": "on", "folder": str(tmp_path / "flat")}
+    assert client.post(create, data=data).status_code == 507
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("dataset_description.json", "{}")
+    assert (
+        client.post(
+            create, data={"name": "zip"}, files={"zipfile": ("a.zip", buf.getvalue())}
+        ).status_code
+        == 507
+    )
+    assert not target.exists() or not list(target.iterdir())
+
+
+def test_remove_refuses_unexpected_files(shared, tmp_path):
+    api = "/api/v1/datasets/1/snapshots"
+    client = shared("owner")
+    client.post(api, data={"label": "capture", "preserve": True})
+    folder = next((tmp_path / "managed").iterdir())
+    (folder / "unexpected").write_text("keep")
+    assert client.delete(api + "/1").status_code == 409
+    assert (folder / "unexpected").is_file()
+    assert (
+        client.post("/admin/datasets/1/snapshots/1/remove", data={"confirm": 2}).status_code == 422
+    )
+
+
+def test_detaching_managed_import_keeps_budget_charge(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("LAZYBIDS_DATA_PATH", str(tmp_path / "managed"))
+    data = {"name": "study", "CopyFolder": "on", "folder": str(tmp_path / "flat")}
+    assert client.post("/html/datasets/create", data=data).status_code == 200
+    url = "/api/v1/projects/1/storage"
+    used = client.get(url).json()["used_bytes"]
+    assert used > 0
+    assert client.delete("/api/dataset/3").status_code == 200
+    report = client.get(url).json()
+    assert report["used_bytes"] == report["detached_bytes"] == used
+
+
+def test_repeated_names_count_once(tmp_path, app):
+    from lazybids_ui.src.storage import measure
+
+    (tmp_path / "a").write_bytes(b"abc")
+    (tmp_path / "b").hardlink_to(tmp_path / "a")
+    assert measure(tmp_path, set()) == {"effective_bytes": 3, "exclusive_bytes": 3, "full_bytes": 6}
+
+
+def test_workspace_two_keeps_existing_versions_and_large_budgets(app, tmp_path):
+    from lazybids_ui.src.migrate import upgrade
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(f"sqlite:///{tmp_path}/upgrade.sqlite")
+    with engine.begin() as conn:
+        for sql in [
+            "CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)",
+            "INSERT INTO alembic_version VALUES ('workspace_2')",
+            "CREATE TABLE snapshot (id INTEGER PRIMARY KEY, preserved_id INTEGER)",
+            "INSERT INTO snapshot VALUES (1,9)",
+            "CREATE TABLE project (id INTEGER PRIMARY KEY)",
+            "INSERT INTO project VALUES (1)",
+        ]:
+            conn.execute(text(sql))
+    upgrade(engine)
+    upgrade(engine)
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT preserved_id,parent_id,removed FROM snapshot")).one() == (
+            9,
+            None,
+            False,
+        )
+        assert conn.execute(text("SELECT budget_bytes FROM project")).scalar() is None
+        conn.execute(text("UPDATE project SET budget_bytes=1099511627776"))
+        assert conn.execute(text("SELECT budget_bytes FROM project")).scalar() == 2**40
+
+
+def test_failed_hardlink_does_not_publish_partial_version(shared, tmp_path, monkeypatch):
+    import os
+
+    api = "/api/v1/datasets/1/snapshots"
+    client = shared("owner")
+    form = {"label": "capture", "preserve": True}
+    assert client.post(api, data=form).status_code == 201
+
+    def unavailable(*args):
+        raise OSError("no hard links")
+
+    monkeypatch.setattr(os, "link", unavailable)
+    assert client.post(api, data=form).status_code == 409
+    assert len(client.get(api).json()) == 1
+    assert len(list((tmp_path / "managed").iterdir())) == 1
+    assert client.get(api + "/1/verify").json()["preserved_matches"]

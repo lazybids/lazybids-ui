@@ -116,7 +116,7 @@ class DatasetCreate(BaseModel):
     CopyFolder: Optional[bool]
     icon: Optional[str]
 
-    def create_dataset(self, background_tasks: BackgroundTasks, archive=None):
+    def create_dataset(self, background_tasks: BackgroundTasks, archive=None, remaining=None):
         sources = [self.folder, self.DatabaseID, archive]
         if sum(bool(source) for source in sources) != 1:
             raise HTTPException(422, "Choose one folder, OpenNeuro ID or ZIP file")
@@ -134,7 +134,7 @@ class DatasetCreate(BaseModel):
                 task_id,
             )
         elif archive:
-            extract_dataset(archive, data_dir)
+            extract_dataset(archive, data_dir, remaining)
         else:
             source = Path(self.folder).resolve()
             if not (source / "dataset_description.json").is_file():
@@ -166,7 +166,7 @@ def check_zip_size(size, free):
         raise HTTPException(507, "Insufficient disk space to extract the dataset")
 
 
-def extract_dataset(archive, destination):
+def extract_dataset(archive, destination, remaining=None):
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         with ZipFile(archive) as source, TemporaryDirectory(dir=destination.parent) as tmp:
@@ -174,6 +174,8 @@ def extract_dataset(archive, destination):
             if "dataset_description.json" not in source.namelist():
                 raise HTTPException(422, "Expected dataset_description.json at ZIP root")
             size = sum(item.file_size for item in source.infolist())
+            if remaining is not None and size > remaining:
+                raise HTTPException(507, "Project storage budget exceeded")
             check_zip_size(size, shutil.disk_usage(root).free)
             for item in source.infolist():
                 if item.is_dir():

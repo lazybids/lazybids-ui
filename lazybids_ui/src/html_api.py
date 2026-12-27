@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 from base64 import b64encode
 from html import escape
 from io import BytesIO
@@ -22,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image
 from sqlmodel import Session, select
 
-from . import access, models, rest_api
+from . import access, models, rest_api, storage
 
 router = APIRouter(prefix="/html", tags=["HTML"])
 
@@ -108,12 +109,17 @@ async def dataset_card(request: Request, ds_id: int, session: Session = Depends(
     if not dataset:
         return None
 
-    folder = Path(dataset.folder)
-    size = f"{sum(f.stat().st_size for f in folder.rglob('*') if f.is_file()) / 2**30:.2f}"
+    size = None
+    if access.allowed(session, dataset.project_id, "researcher"):
+        try:
+            size = storage.measure(dataset.folder, set())
+        except (OSError, ValueError):
+            pass
     context = {
         "dataset": dataset,
         "ds_id": ds_id,
         "size": size,
+        "readable": storage.readable,
         "request": request,
         "can_edit": access.allowed(session, dataset.project_id, "curator"),
         "can_read": access.allowed(session, dataset.project_id, "researcher"),
@@ -159,7 +165,33 @@ def create_dataset(
         CopyFolder=CopyFolder == "on",
         icon=dataset_icon(icon) if icon else None,
     )
-    dataset = creation.create_dataset(background_tasks, zipfile.file if zipfile else None)
+    project = storage.lock_project(session, project_id)
+    if DatabaseID:
+        storage.check_budget(session, project, None)
+    remaining = None
+    if project.budget_bytes is not None and (zipfile or creation.CopyFolder):
+        report = storage.usage(session, project)
+        remaining = report["remaining_bytes"]
+        if remaining is None:
+            raise HTTPException(409, "Cannot measure managed storage")
+        if creation.CopyFolder and folder:
+            try:
+                full = storage.measure(folder, set())["full_bytes"]
+            except (OSError, ValueError) as exc:
+                raise HTTPException(422, "Cannot measure source") from exc
+            if full > remaining:
+                raise HTTPException(507, "Project storage budget exceeded")
+    dataset = creation.create_dataset(
+        background_tasks, zipfile.file if zipfile else None, remaining
+    )
+    if dataset.storage == "managed" and not DatabaseID and project.budget_bytes is not None:
+        try:
+            storage.check_budget(
+                session, project, storage.measure(dataset.folder, set())["effective_bytes"]
+            )
+        except Exception:
+            shutil.rmtree(dataset.folder)
+            raise
     dataset.project_id = project_id
     session.add(dataset)
     session.flush()

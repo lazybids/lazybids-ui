@@ -71,7 +71,9 @@ async def browser_boundary(request: Request, call_next):
             return JSONResponse({"detail": "Missing Origin"}, 403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = (
+        "same-origin" if request.url.path == "/admin" else "no-referrer"
+    )
     response.headers["X-Frame-Options"] = "DENY"
     if not request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store"

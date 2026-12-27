@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from fastapi import HTTPException
+from sqlalchemy import BigInteger
 from sqlmodel import Field, SQLModel, select
 
 ROLES = ("viewer", "researcher", "curator", "owner")
@@ -13,6 +14,15 @@ ROLES = ("viewer", "researcher", "curator", "owner")
 class Project(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(unique=True)
+    budget_bytes: int | None = Field(default=None, sa_type=BigInteger)
+
+
+class DetachedStorage(SQLModel, table=True):
+    """Managed folders still on disk after their catalogue entry is removed."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int
+    folder: str
 
 
 class Membership(SQLModel, table=True):
@@ -43,6 +53,8 @@ class Snapshot(SQLModel, table=True):
     label: str
     inventory: str
     preserved_id: int | None = None
+    parent_id: int | None = None
+    removed: bool = False
 
 
 def grants(db, user):
