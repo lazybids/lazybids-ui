@@ -6,7 +6,7 @@
       <input
         type="checkbox"
         class="toggle toggle-secondary"
-        id="3DToggle"
+        id="multiplanar"
       />
       <span class="label-text">Sync scans</span>
       <input
@@ -26,55 +26,6 @@
 <span>Right click + drag to adjust brightness</span>
 </p>
 </div>
-<script>
-  document
-    .getElementById("SyncToggle")
-    .addEventListener("change", function () {
-      if (this.checked) {
-        // Code to run when the checkbox is checked
-        for (var i = 0; i < resolved_nvs.length; i++) {
-          var all_other_nvs = [];
-          for (var ii = 0; ii < resolved_nvs.length; ii++) {
-            if (!(i === ii)) {
-              all_other_nvs.push(resolved_nvs[ii]);
-            }
-            resolved_nvs[i].broadcastTo(all_other_nvs, { "3d": true, "2d": true });
-          }
-        }
-      } else {
-        // Code to run when the checkbox is unchecked
-        for (var i = 0; i < resolved_nvs.length; i++) {
-          resolved_nvs[i].broadcastTo([], { "3d": false, "2d": false });
-        }
-      }
-    });
-    document
-    .getElementById("3DToggle")
-    .addEventListener("change", function () {
-      if (this.checked) {
-        // Code to run when the checkbox is checked
-        for (var i = 0; i < resolved_nvs.length; i++) {
-            resolved_nvs[i].setSliceType(resolved_nvs[i].sliceTypeMultiPlanar);
-        // Toggle max-height for scans and table classes
-        document.querySelectorAll('.max-h-\\[20rem\\]').forEach(function(element) {
-          element.classList.remove('max-h-[20rem]');
-          element.classList.add('max-h-[50rem]');
-        });
-        }
-      } else {
-        // Code to run when the checkbox is unchecked
-        for (var i = 0; i < resolved_nvs.length; i++) {
-          resolved_nvs[i].setSliceType(resolved_nvs[i].sliceTypeAxial);
-        // Toggle max-height for scans and table classes
-        document.querySelectorAll('.max-h-\\[50rem\\]').forEach(function(element) {
-          element.classList.remove('max-h-[50rem]');
-          element.classList.add('max-h-[20rem]');
-        });
-        }
-      }
-    });
-</script>
-
 <div class="grid grid-cols-1 lg:grid-cols-3 justify-items-center width-full">
   {% for scan in scans %}
   <div
@@ -83,12 +34,8 @@
     <p class="px-8 py-2">{{scan.name}}</p>
     <canvas
       id="{{scan.name}}"
-      left="0,"
-      top="0,"
-      position="relative"
-      ,
-      flex="auto"
-      ,height="480"
+      data-volume="/api/dataset/{{ds_id}}/subject/{{s_id}}{% if ses_id %}/session/{{ses_id}}{% endif %}/scan/{{scan.name}}/files/{{scan.fname}}"
+      height="480"
       width="640"
     ></canvas>
   </div>
@@ -120,78 +67,35 @@
   {% endfor %}
 </div>
 
-<script async defer>
-  async function loadVolumesAsync(nv, volumeList) {
-    await nv.loadVolumes(volumeList);
-  }
+<script>
+  (async () => {
+    const { Niivue } = await window.niivueLoaded;
+    const canvases = document.querySelectorAll("canvas[data-volume]");
+    const views = await Promise.all(Array.from(canvases, async canvas => {
+      const view = new Niivue();
+      view.setSliceType(view.sliceTypeAxial);
+      view.opts.dragMode = view.dragModes.contrast;
+      await view.attachTo(canvas.id);
+      await view.loadVolumes([{url: canvas.dataset.volume, trustCalMinMax: true}]);
+      canvas.dataset.loaded = "true";
+      return view;
+    }));
 
-  async function initializeNiivue(scanName, volumeList) {
-    await window.niivueLoaded; // Wait for niivue to be loaded
-    var nv = new window.niivue.Niivue();
-    nv.setSliceType(nv.sliceTypeAxial);
-    nv.opts.dragMode = nv.dragModes.contrast;
-    nv.attachTo(scanName); // the canvas element id
-    loadVolumesAsync(nv, volumeList);
-    return nv;
-  }
-
-  var all_nvs = [];
-  var resolved_nvs = [];
-  var volumeList = {};
-
-  {% for scan in scans %}
-  // Initialize the array for each scan if it doesn't exist
-  if (!volumeList['{{scan.name}}']) {
-    volumeList['{{scan.name}}'] = [];
-  }
-
-  volumeList['{{scan.name}}'].push({
-    {% if ses_id %}
-    url: "/api/dataset/{{ds_id}}/subject/{{s_id}}/session/{{ses_id}}/scan/{{scan.name}}/files/{{scan.fname}}",
-    {% else %}
-    url: "/api/dataset/{{ds_id}}/subject/{{s_id}}/scan/{{scan.name}}/files/{{scan.fname}}",
-    {% endif %}
-    trustCalMinMax: true,
-    // name: "some_image",
-    // colorMap: "gray",
-    // opacity: 1,
-    // visible: true,
-  });
-  {% endfor %}
-
-
-  {% for scan in scans %}
-    setTimeout(() => {
-    all_nvs.push(initializeNiivue('{{scan.name}}', volumeList['{{scan.name}}']));
-    if (all_nvs.length === {{scans|length}}) {
-      (async () => {
-        resolved_nvs = await Promise.all(all_nvs);
-        for (let i = 0; i < resolved_nvs.length; i++) {
-          let all_other_nvs = [];
-          for (let ii = 0; ii < resolved_nvs.length; ii++) {
-            if (i !== ii) {
-              all_other_nvs.push(resolved_nvs[ii]);
-            }
-          }
-          resolved_nvs[i].broadcastTo(all_other_nvs, { "3d": true, "2d": true });
-        }
-      })();
+    const sync = document.getElementById("SyncToggle");
+    function syncViews() {
+      for (const view of views) {
+        const others = sync.checked ? views.filter(other => other !== view) : [];
+        view.broadcastTo(others, {"2d": sync.checked, "3d": sync.checked});
+      }
     }
-  }, 0);
-    {% endfor %}
+    sync.onchange = syncViews;
+    syncViews();
+    document.getElementById("multiplanar").onchange = event => {
+      const multi = event.target.checked;
+      views.forEach((view, index) => {
+        view.setSliceType(multi ? view.sliceTypeMultiplanar : view.sliceTypeAxial);
+        canvases[index].parentElement.style.maxHeight = multi ? "50rem" : "20rem";
+      });
+    };
+  })();
 </script>
-
-<!-- <script type="module" async="">
-  import * as niivue from "https://niivue.github.io/niivue/dist/index.js"
-// make an array of volumes to load
-let volumeList = [
-{
- url: "https://niivue.github.io/niivue-demo-images/mni152.nii.gz",
- colormap: "red", // see: https://niivue.github.io/niivue/colormaps.html
-},
-];
-const nv = new niivue.Niivue();
-nv.attachTo("sub-01_ses-01_T1w"); // attach to canvas with id="gl"
-nv.loadVolumes(volumeList);
-</script> -->
-

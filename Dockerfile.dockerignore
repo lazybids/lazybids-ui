@@ -1,0 +1,15 @@
+**
+!lazybids/pyproject.toml
+!lazybids/README.md
+!lazybids/LICENSE
+!lazybids/lazybids/**
+!lazybids-ui/pyproject.toml
+!lazybids-ui/README.md
+!lazybids-ui/LICENSE
+!lazybids-ui/lazybids_ui/**
+!lazybids-ui/package*.json
+!lazybids-ui/assets.mjs
+**/.env
+**/__pycache__
+**/*.db
+**/static/vendor

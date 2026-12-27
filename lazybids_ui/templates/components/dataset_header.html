@@ -1,4 +1,4 @@
-<a hx-get="/html/dataset/{{ ds_id }}" hx-target="#main_view">
+<a hx-get="/html/dataset/{{ dataset_id }}" hx-target="#main_view">
   <div class="flex flex-col sm:flex-row">
     <div class="flex-none grow-0 w-12 h-10 sm:w-48 sm:h-32 py-4 mb-10">
       <figure
@@ -10,7 +10,7 @@
     <div class="grow">
       <div class="flex md:flex-row flex-wrap">
         <h1 class="text-4xl font-bold">{{ meta_data.name }}</h1>
-        {% if 'dataset_doi' in meta_data %}
+        {% if meta_data.dataset_doi %}
           <a
             class="m-4 min-h-4"
             href="https://doi.org/{{ meta_data.dataset_doi.replace('doi:','') }}"
@@ -45,7 +45,7 @@
           /></a>
         {% endif %}
       </div>
-      {% if 'authors' in meta_data %}
+      {% if meta_data.authors %}
         <h3 class="text-sm px-8 pb-4">{{ meta_data.authors|join(', ') }}</h3>
       {% endif %}
     </div>

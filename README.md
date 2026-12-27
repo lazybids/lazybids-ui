@@ -11,14 +11,44 @@ Because all assets are availble both in html and throught the [REST-API](https:/
 - Query the API for the data you need
 - Voilà.
 
-Install and run the latest version:
+## Development setup
+
+Use Python 3.12, Poetry 2.5 and Node 24. Check out the matching feature branches
+side by side as `lazybids/` and `lazybids-ui/`. From the UI repository run
+
 ```bash
-git clone https://github.com/lazybids/lazyBIDS-ui.git
-cd ./lazyBIDS-ui
-pip install .
-cd ./lazybids_ui/
-fastapi run
+npm ci
+poetry install
+poetry run lazybids-ui
 ```
+
+Open http://127.0.0.1:8000. Use only trusted local data. The server has no
+authentication. The catalogue defaults to database.db in the working directory.
+Set LAZYBIDS_DATABASE_URL, LAZYBIDS_DATA_PATH and DATASET_CACHE_SIZE to override
+the database, import folder and number of cached studies.
+
+To try the examples, run `poetry run python ../lazybids/examples/synthetic.py`
+from the UI repository before the single and longitudinal folders exist. Register either resulting folder via **Create new**.
+Removing an entry from the catalogue preserves all files, including managed copies.
+ZIP imports require dataset_description.json at the root and allow up to 1 GiB
+uncompressed. Use a server folder for larger studies.
+
+## Tests and builds
+
+```bash
+npx playwright install --with-deps chromium --only-shell
+poetry run python -m pytest --cov=lazybids_ui
+poetry build
+```
+
+Run `npm ci` before building to populate the vendored scripts and styles.
+Use `-m "not browser"` for Python-only tests. The full suite uses temporary
+SQLite databases, a loopback Uvicorn server and Chromium. OpenNeuro is mocked.
+The paired CI workflow needs the corresponding core commit on GitHub.
+For a local container, use BuildKit from the parent directory with
+`docker build -f lazybids-ui/Dockerfile -t lazybids-ui .` and
+`docker run --rm -p 127.0.0.1:8000:8000 lazybids-ui`.
+The example container is ephemeral. Mount /data to persist the catalogue.
 
 ## Features
 

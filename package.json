@@ -1,5 +1,15 @@
 {
-  "dependencies": {
-    "prettier-plugin-tailwindcss": "^0.6.5"
+  "devDependencies": {
+    "@niivue/niivue": "^0.69.0",
+    "@tailwindcss/browser": "^4.3.5",
+    "daisyui": "^5.8.3",
+    "gridjs": "^6.2.0",
+    "htmx.org": "^2.0.11",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "prettier-plugin-tailwindcss": "^0.8.1"
+  },
+  "scripts": {
+    "postinstall": "node assets.mjs"
   }
 }

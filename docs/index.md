@@ -10,8 +10,7 @@ LazyBIDS-UI is a web-based interface for managing and interacting with BIDS (Bra
 4. [Features](#features)
 5. [LazyBIDS Library](#lazybids-library)
 6. [REST API](#rest-api)
-7. [Troubleshooting](#troubleshooting)
-8. [Contributing](#contributing)
+7. [Contributing](#contributing)
 
 ## Introduction
 
@@ -24,15 +23,44 @@ LazyBIDS-UI is designed to simplify the process of working with BIDS datasets. I
 
 ## Getting Started
 
-Install and run the latest version:
+## Development setup
+
+Use Python 3.12, Poetry 2.5 and Node 24. Check out the matching feature branches
+side by side as `lazybids/` and `lazybids-ui/`. From the UI repository run
 
 ```bash
-git clone https://github.com/lazybids/lazyBIDS-ui.git
-cd ./lazyBIDS-ui
-pip install .
-cd ./lazybids_ui/
-fastapi run
+npm ci
+poetry install
+poetry run lazybids-ui
 ```
+
+Open http://127.0.0.1:8000. Use only trusted local data. The server has no
+authentication. The catalogue defaults to database.db in the working directory.
+Set LAZYBIDS_DATABASE_URL, LAZYBIDS_DATA_PATH and DATASET_CACHE_SIZE to override
+the database, import folder and number of cached studies.
+
+To try the examples, run `poetry run python ../lazybids/examples/synthetic.py`
+from the UI repository before the single and longitudinal folders exist. Register either resulting folder via **Create new**.
+Removing an entry from the catalogue preserves all files, including managed copies.
+ZIP imports require dataset_description.json at the root and allow up to 1 GiB
+uncompressed. Use a server folder for larger studies.
+
+## Tests and builds
+
+```bash
+npx playwright install --with-deps chromium --only-shell
+poetry run python -m pytest --cov=lazybids_ui
+poetry build
+```
+
+Run `npm ci` before building to populate the vendored scripts and styles.
+Use `-m "not browser"` for Python-only tests. The full suite uses temporary
+SQLite databases, a loopback Uvicorn server and Chromium. OpenNeuro is mocked.
+The paired CI workflow needs the corresponding core commit on GitHub.
+For a local container, use BuildKit from the parent directory with
+`docker build -f lazybids-ui/Dockerfile -t lazybids-ui .` and
+`docker run --rm -p 127.0.0.1:8000:8000 lazybids-ui`.
+The example container is ephemeral. Mount /data to persist the catalogue.
 
 ## User Interface
 <iframe width="560" height="315" src="https://www.youtube.com/embed/VM2L-RWl9eI" title="LazyBIDS-UI Demo" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
@@ -53,7 +81,7 @@ LazyBIDS-UI provides multiple ways to add datasets to the system:
 **Upload ZIP File**  
 - Upload a compressed BIDS dataset directly through the web interface  
 - Supports ZIP files containing complete BIDS-compliant datasets  
-- Automatically extracts and validates the dataset structure  
+- Checks for the root description file and extracts the archive
 
 **Local Directory**  
 - Point to an existing BIDS dataset directory on the server  

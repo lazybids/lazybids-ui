@@ -5,3 +5,14 @@ node_modules
 src/__pycache__
 test.html
 **/__pycache__/
+__pycache__/
+.coverage*
+.pytest_cache/
+.hypothesis/
+.venv/
+dist/
+site/
+/lazybids_ui/static/vendor/
+/single/
+/longitudinal/
+/data/
