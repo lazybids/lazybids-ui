@@ -247,6 +247,12 @@ directories and any .removed-UUID directory before cleanup. Restore a renamed
 directory if its catalogue entry still exists. Verify against the manifest
 before returning to service.
 
+## HTMX and React side by side
+
+[![Watch both clients explore the same synthetic study](media/clients.jpg)](media/clients.mp4)
+
+The 36-second comparison follows the same subject and session through both clients. HTMX shows synchronized images and version verification. The React proof of concept exposes scan metadata, file downloads and the same recorded checksums. The video uses Dutch captions and synthetic data.
+
 ## Versions in the HTMX dataset view
 
 Open a dataset and expand **Versions & storage**. Storage is measured when
