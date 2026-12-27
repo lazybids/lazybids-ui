@@ -16,18 +16,12 @@
     />
   </label>
 
-  <label class="flex items-center gap-2 my-4">
-    <span class="label-text">Icon</span>
-    <input
-      type="file"
-      class="file-input file-input-sm file-input-bordered max-w-xs"
-    />
-    <span class="badge badge-info">Optional</span>
+  <label>Catalogue description
+    <textarea name="description" class="textarea w-full">{{ dataset.description or "" }}</textarea>
   </label>
-
-  <!-- Add more form fields as needed -->
-
+  <button class="btn btn-primary" type="submit">Save entry</button>
 </form>
+{% if can_remove %}
 <div class="flex justify-between items-center w-full mt-4">
   <button
     class="btn btn-error"
@@ -50,3 +44,4 @@
 <script>
   document.getElementById('edit-modal').showModal()
 </script>
+{% endif %}

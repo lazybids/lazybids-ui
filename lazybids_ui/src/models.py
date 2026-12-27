@@ -9,14 +9,17 @@ from tempfile import TemporaryDirectory
 from typing import Optional
 from zipfile import BadZipFile, ZipFile
 
+import lazybids
 import openneuro
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
-import lazybids
 from lazybids_ui.src.random_image import generateCharacter
+
+from . import access, migrate
+from .identity import identify
 
 load_dotenv()
 engine = create_engine(os.getenv("LAZYBIDS_DATABASE_URL", "sqlite:///database.db"))
@@ -28,8 +31,35 @@ def get_ds(folder):
     return ds
 
 
-def get_db():
+def get_db(request: Request, user=Depends(identify)):
     with Session(engine) as session:
+        session.info.update(user=user, roles=access.grants(session, user))
+        params = request.path_params
+        if "ds_id" in params:
+            try:
+                ds_id = int(params["ds_id"])
+            except ValueError:
+                raise HTTPException(422, "Invalid dataset ID")
+            record = session.get(Dataset, ds_id)
+            if not record:
+                raise HTTPException(404, "Dataset not found")
+            minimum = "researcher"
+            if request.method == "DELETE":
+                minimum = "owner"
+            elif request.method == "POST" or request.url.path.endswith("/edit"):
+                minimum = "curator"
+            elif request.scope["endpoint"].__name__ == "dataset_card":
+                minimum = "viewer"
+            access.require(session, record.project_id, minimum, ds_id)
+            if not user.local and request.method != "DELETE":
+                access.check_tree(record.folder, record.storage == "managed")
+            access.audit(
+                session,
+                request.method + " " + request.scope["route"].path,
+                record.project_id,
+                ds_id,
+            )
+            session.commit()
         yield session
 
 
@@ -42,6 +72,9 @@ class JobStatus(Enum):
 
 def openneuro_download_task(database_id: str, version: str, data_dir: str, job_id: str):
     with Session(engine) as session:
+        row = session.exec(select(Dataset).where(Dataset.taskID == job_id)).first()
+        if not row or row.state != JobStatus.PENDING:
+            return
         update_job_status(session, job_id, JobStatus.RUNNING)
         try:
             tag = None if version == "latest" else version
@@ -53,6 +86,8 @@ def openneuro_download_task(database_id: str, version: str, data_dir: str, job_i
 
 
 class Dataset(SQLModel, table=True):
+    project_id: int = Field(default=1, index=True)
+    storage: str = "linked"
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     folder: str
@@ -71,12 +106,6 @@ def update_job_status(session: Session, job_id: str, status: JobStatus):
         dataset.state = status
         session.add(dataset)
         session.commit()
-
-
-async def get_job_status(job_id: str):
-    with Session(engine) as session:
-        dataset = session.exec(select(Dataset).where(Dataset.taskID == job_id)).first()
-        return {"job_id": job_id, "status": dataset.state if dataset else "Not found"}
 
 
 class DatasetCreate(BaseModel):
@@ -119,6 +148,7 @@ class DatasetCreate(BaseModel):
 
         return Dataset(
             folder=str(data_dir),
+            storage="linked" if self.folder and not self.CopyFolder else "managed",
             name=self.name,
             OpenNeuroID=self.DatabaseID,
             OpenNeuroVersion=self.Version,
@@ -167,4 +197,4 @@ def extract_dataset(archive, destination):
         raise
 
 
-SQLModel.metadata.create_all(engine)
+migrate.upgrade(engine)

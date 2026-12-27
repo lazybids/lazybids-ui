@@ -16,3 +16,9 @@ site/
 /single/
 /longitudinal/
 /data/
+
+/deploy/.env
+/deploy/managed/
+/deploy/studies/
+
+*.dump

@@ -11,4 +11,4 @@ COPY lazybids-ui/ ./lazybids-ui/
 COPY --from=assets /build/lazybids_ui/static/vendor/ ./lazybids-ui/lazybids_ui/static/vendor/
 RUN pip install --no-cache-dir ./lazybids ./lazybids-ui
 WORKDIR /data
-CMD ["uvicorn", "lazybids_ui.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "lazybids_ui.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers"]

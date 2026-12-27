@@ -1,0 +1,24 @@
+# Loopback integration environment. Run the Python server on the host.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lazybids
+      POSTGRES_USER: lazybids
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [catalogue:/var/lib/postgresql/data]
+  identity:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: operator
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?}
+      LAZYBIDS_CLIENT_SECRET: ${LAZYBIDS_CLIENT_SECRET:?}
+    ports: ["127.0.0.1:18080:8080"]
+    volumes:
+      - ./lazybids-realm.json:/opt/keycloak/data/import/lazybids-realm.json:ro
+      - identity:/opt/keycloak/data
+volumes:
+  catalogue:
+  identity:

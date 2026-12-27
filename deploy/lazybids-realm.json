@@ -1,0 +1,22 @@
+{
+  "realm": "lazybids", "enabled": true, "sslRequired": "none",
+  "clients": [
+    {
+      "clientId":"lazybids-web", "protocol":"openid-connect",
+      "secret":"${LAZYBIDS_CLIENT_SECRET}",
+      "redirectUris":["http://127.0.0.1:8000/callback"],
+      "directAccessGrantsEnabled":false,
+      "attributes":{"pkce.code.challenge.method":"S256"}
+    },
+    {
+      "clientId":"lazybids-cli", "protocol":"openid-connect", "publicClient":true,
+      "directAccessGrantsEnabled":false,
+      "redirectUris":["http://127.0.0.1/*"],
+      "attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"true"},
+      "protocolMappers":[{
+        "name":"api", "protocol":"openid-connect","protocolMapper":"oidc-audience-mapper",
+        "config":{"included.custom.audience":"lazybids-api","access.token.claim":"true","id.token.claim":"false"}
+      }]
+    }
+  ]
+}

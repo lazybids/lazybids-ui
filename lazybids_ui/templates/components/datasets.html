@@ -16,10 +16,12 @@
 <div class="flex-col">
   <div class="flex flex-row justify-between">
     <h1 class="text-3xl text-white align-bottom py-2">Datasets:</h1>
+    {% if projects %}
     <button class="btn btn-primary btn-active" onclick="my_modal_5.showModal()">
       Create new
     </button>
     {% include 'components/create_dataset.html' %}
+    {% endif %}
   </div>
   <div class="divider text-xl text-white"></div>
   <div class="flex gap-4 justify-items-center flex-wrap ">

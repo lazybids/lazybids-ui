@@ -3,6 +3,8 @@
     <a class="btn btn-ghost text-xl" href="/">LazyBIDS-UI</a>
   </div>
   <div class="flex-none gap-2">
+    <a class="btn btn-ghost" href="/admin">Workspace</a>
+    {% if shared %}<form action="/logout" method="post"><button class="btn">Sign out</button></form>{% endif %}
 
     <!-- <div class="dropdown dropdown-end">
         <div tabindex="0" role="button" class="btn btn-ghost btn-circle avatar">

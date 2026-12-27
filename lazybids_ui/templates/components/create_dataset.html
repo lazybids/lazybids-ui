@@ -12,6 +12,9 @@
       hx-indicator="#loading-indicator"
     >
       <h3 class="font-bold text-lg py-4">Add dataset</h3>
+      <label>Project <select name="project_id" class="select">
+        {% for project in projects %}<option value="{{ project.id }}">{{ project.name }}</option>{% endfor %}
+      </select></label>
 
       <label class="flex items-center gap-2 my-4">
         <span class="label-text">Dataset Name</span>
