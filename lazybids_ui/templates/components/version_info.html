@@ -1,0 +1,24 @@
+<div class="my-3 text-sm">
+  {% if result %}
+    <p>Working dataset · {{ "Matches" if result.matches else "Changed" }}</p>
+    {% if "preserved_matches" in result %}
+      <p>Preserved version · {{ "Matches" if result.preserved_matches else "Mismatch" }}</p>
+    {% endif %}
+  {% endif %}
+  <p>{{ total }} files · {{ size }} full</p>
+  <p>Manifest SHA-256 · <a class="link" href="/api/v1/datasets/{{ source }}/manifests/{{ digest }}" download><code>{{ digest }}</code></a></p>
+  <details>
+    <summary class="mt-2">File checksums · {{ offset + 1 if total else 0 }}–{{ offset + files|length }} of {{ total }}</summary>
+    {% for file in files %}
+      <p class="mt-2">{{ file.path }} · {{ file.bytes }} bytes</p>
+      <code class="opacity-70">{{ file.sha256 }}</code>
+    {% endfor %}
+  </details>
+  <div class="actions" hx-target="#info-{{ version }}">
+    {% for start, label in [(offset-20,'Previous'),(offset+20,'Next')] %}
+      {% if 0 <= start < total %}
+        <button class="btn btn-sm" hx-get="/html/dataset/{{ source }}/versions/{{ version }}?offset={{ start }}">{{ label }} files</button>
+      {% endif %}
+    {% endfor %}
+  </div>
+</div>

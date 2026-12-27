@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import time
+from hashlib import sha256
 from pathlib import Path
 
 from fastapi import (
@@ -15,7 +16,7 @@ from fastapi import (
     Query,
     Request,
 )
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from lazybids.provenance import manifest, validate
 from sqlalchemy.orm import defer
 from sqlmodel import Session, select
@@ -189,8 +190,17 @@ def validation(ds_id: int, db: Session = DB):
     return {"profile": "basic", "issues": validate(db.get(models.Dataset, ds_id).folder)}
 
 
+def refresh_versions(request):
+    return (
+        Response(status_code=204, headers={"HX-Trigger": "versionsChanged"})
+        if request.headers.get("HX-Request")
+        else RedirectResponse("/admin", 303)
+    )
+
+
 @router.post("/admin/projects/{project_id}/budget")
 def budget(
+    request: Request,
     project_id: int,
     unit: int = Form(1),
     budget_bytes: int | None = Form(None, ge=0, le=2**63 - 1),
@@ -220,7 +230,7 @@ def budget(
     project.budget_bytes = budget_bytes
     audit(db, "storage.budget", project_id, target=str(budget_bytes))
     db.commit()
-    return RedirectResponse("/admin", 303)
+    return refresh_versions(request)
 
 
 @router.get("/api/v1/projects/{project_id}/storage")
@@ -250,15 +260,18 @@ def delete_version(ds_id: int, snapshot_id: int, db: Session = DB):
 
 
 @router.post("/admin/datasets/{ds_id}/snapshots/{snapshot_id}/remove")
-def remove_version(ds_id: int, snapshot_id: int, confirm: int = Form(), db: Session = DB):
+def remove_version(
+    request: Request, ds_id: int, snapshot_id: int, confirm: int = Form(), db: Session = DB
+):
     if confirm != snapshot_id:
         raise HTTPException(422, "Enter the version number to confirm")
     delete_version(ds_id, snapshot_id, db)
-    return RedirectResponse("/admin", 303)
+    return refresh_versions(request)
 
 
 @router.post("/api/v1/datasets/{ds_id}/snapshots", status_code=201)
 def capture(
+    request: Request,
     ds_id: int,
     label: str = Form(min_length=1, max_length=100),
     preserve: bool = Form(False),
@@ -296,6 +309,7 @@ def capture(
         actor=db.info["user"].subject,
         label=label,
         inventory=json.dumps(inventory),
+        manifest_sha256=sha256(versions.checksum_file(inventory)).hexdigest(),
         parent_id=parent_id or None,
     )
     if preserve:
@@ -312,11 +326,12 @@ def capture(
             shutil.rmtree(copy.folder)
         raise
     if dashboard:
-        return RedirectResponse("/admin", 303)
+        return refresh_versions(request)
     return {
         "id": snapshot.id,
         "files": len(inventory["files"]),
         "parent_id": snapshot.parent_id,
+        "manifest_sha256": snapshot.manifest_sha256,
         "full_bytes": sum(f["bytes"] for f in inventory["files"]),
         "preserved_id": snapshot.preserved_id,
     }
@@ -377,3 +392,107 @@ def verify(ds_id: int, snapshot_id: int, db: Session = DB):
             access.check_tree(copy.folder, True)
         result["preserved_matches"] = manifest(copy.folder) == saved
     return result
+
+
+@router.get("/html/dataset/{ds_id}/versions")
+def version_panel(request: Request, ds_id: int, db: Session = DB):
+    dataset = db.get(models.Dataset, ds_id)
+    project = db.get(Project, dataset.project_id)
+    source = db.exec(
+        select(Snapshot.dataset_id).where(
+            Snapshot.preserved_id == ds_id, Snapshot.project_id == project.id
+        )
+    ).first()
+    rows = db.exec(
+        select(Snapshot)
+        .options(defer(Snapshot.inventory))
+        .where(Snapshot.dataset_id == (source or ds_id), Snapshot.project_id == project.id)
+        .order_by(Snapshot.id)
+    ).all()
+    children = {}
+    for version in rows:
+        children.setdefault(version.parent_id, []).append(version)
+    return templates.TemplateResponse(
+        request,
+        "components/versions.html",
+        {
+            "dataset": dataset,
+            "source": source or ds_id,
+            "project": project,
+            "report": storage.usage(db, project, include_linked=True),
+            "children": children,
+            "versions": rows,
+            "readable": storage.readable,
+            "owner": allowed(db, project.id, "owner"),
+            "curator": allowed(db, project.id, "curator"),
+            "admin": db.info["user"].admin,
+        },
+    )
+
+
+@router.get("/api/v1/datasets/{ds_id}/snapshots/{snapshot_id}/manifest.sha256")
+def export_checksums(ds_id: int, snapshot_id: int, db: Session = DB):
+    return checksum_download(versions.checksum_file(inventory(ds_id, snapshot_id, db)))
+
+
+@router.get("/api/v1/datasets/{ds_id}/manifests/{digest}")
+def by_digest(ds_id: int, digest: str, db: Session = DB):
+    # Old captures lack a stored digest. Stream them only on a lookup miss.
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise HTTPException(404)
+    active = select(Snapshot.inventory).where(
+        Snapshot.dataset_id == ds_id, Snapshot.removed.is_(False)
+    )
+    saved = db.exec(active.where(Snapshot.manifest_sha256 == digest).limit(1)).first()
+    if saved:
+        content = versions.checksum_file(json.loads(saved))
+        if sha256(content).hexdigest() != digest:
+            raise HTTPException(409, "Stored manifest changed")
+        return checksum_download(content)
+    for saved in db.exec(
+        active.where(Snapshot.manifest_sha256.is_(None)).execution_options(yield_per=1)
+    ):
+        content = versions.checksum_file(json.loads(saved))
+        if sha256(content).hexdigest() == digest:
+            return checksum_download(content)
+    raise HTTPException(404)
+
+
+def checksum_download(content):
+    digest = sha256(content).hexdigest()
+    return Response(
+        content,
+        media_type="text/plain",
+        headers={
+            "Content-Disposition": f'attachment; filename="manifest-{digest}.sha256"',
+            "ETag": f'"{digest}"',
+        },
+    )
+
+
+@router.get("/html/dataset/{ds_id}/versions/{snapshot_id}")
+def version_info(
+    request: Request,
+    ds_id: int,
+    snapshot_id: int,
+    check: bool = False,
+    offset: int = Query(0, ge=0),
+    db: Session = DB,
+):
+    saved = inventory(ds_id, snapshot_id, db)
+    files = saved["files"]
+    result = verify(ds_id, snapshot_id, db) if check else None
+    return templates.TemplateResponse(
+        request,
+        "components/version_info.html",
+        {
+            "digest": sha256(versions.checksum_file(saved)).hexdigest(),
+            "files": files[offset : offset + 20],
+            "total": len(files),
+            "offset": offset,
+            "size": storage.readable(sum(item["bytes"] for item in files)),
+            "result": result,
+            "source": ds_id,
+            "version": snapshot_id,
+        },
+    )

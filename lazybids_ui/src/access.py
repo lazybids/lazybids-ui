@@ -52,6 +52,7 @@ class Snapshot(SQLModel, table=True):
     actor: str
     label: str
     inventory: str
+    manifest_sha256: str | None = None
     preserved_id: int | None = None
     parent_id: int | None = None
     removed: bool = False

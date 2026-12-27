@@ -12,7 +12,7 @@ def upgrade(engine):
     with engine.begin() as conn:
         context = MigrationContext.configure(conn)
         revision = context.get_current_revision()
-        if revision == "workspace_3":
+        if revision == "workspace_4":
             return
         if revision == "workspace_1":
             ops = Operations(context)
@@ -26,7 +26,10 @@ def upgrade(engine):
             DetachedStorage.__table__.create(conn, checkfirst=True)
             if inspect(conn).has_table("project"):
                 ops.add_column("project", Column("budget_bytes", BigInteger))
-            ops.execute("UPDATE alembic_version SET version_num='workspace_3'")
+        if revision in ("workspace_1", "workspace_2", "workspace_3"):
+            ops = Operations(context)
+            ops.add_column("snapshot", Column("manifest_sha256", String(64)))
+            ops.execute("UPDATE alembic_version SET version_num='workspace_4'")
             return
         if revision:
             raise RuntimeError(f"Unsupported catalogue revision {revision}")
@@ -49,4 +52,4 @@ def upgrade(engine):
             ops.execute(
                 "CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) PRIMARY KEY)"
             )
-            ops.execute("INSERT INTO alembic_version VALUES ('workspace_3')")
+            ops.execute("INSERT INTO alembic_version VALUES ('workspace_4')")

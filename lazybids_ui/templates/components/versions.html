@@ -1,0 +1,112 @@
+<div class="px-4 pb-4">
+  {% set size = report.datasets.get(dataset.id) %}
+  {% if size %}
+    <dl class="metrics">
+      <div><dt>Full size</dt><dd>{{ readable(size.full_bytes) }}</dd></div>
+      <div><dt>Effective size</dt><dd>{{ readable(size.effective_bytes) }}</dd></div>
+      <div><dt>Exclusive files</dt><dd>{{ readable(size.exclusive_bytes) }}</dd></div>
+    </dl>
+  {% else %}
+    <p>Size unavailable</p>
+  {% endif %}
+  <small>Shared files count once against the oldest remaining managed dataset. Linked sources are outside the budget.</small>
+  {% if owner or admin %}
+    <div class="my-4">
+      <strong>{{ project.name }} · Managed storage</strong>
+      {{ readable(report.used_bytes) }} used
+      {% if not report.complete %} · Incomplete measurement{% endif %}
+      {% if project.budget_bytes is none %} · Unlimited
+      {% else %}
+        of {{ readable(project.budget_bytes) }}
+        {% if report.complete %}
+          · {{ readable(report.remaining_bytes) }} available
+          {% if report.used_bytes > project.budget_bytes %} · Over budget{% endif %}
+          <progress class="progress progress-primary w-full" aria-label="Project storage used"
+                    value="{{ report.used_bytes }}" max="{{ project.budget_bytes or 1 }}"></progress>
+        {% endif %}
+      {% endif %}
+      {% if report.detached_bytes %}<p>{{ readable(report.detached_bytes) }} retained outside catalogue</p>{% endif %}
+      {% if admin %}
+        <details>
+          <summary class="text-primary">Edit budget</summary>
+          <form hx-disabled-elt="find button" hx-post="/admin/projects/{{ project.id }}/budget" hx-swap="none">
+            <input class="input input-bordered" type="number" min="0" name="budget_bytes" aria-label="Project budget"
+                   placeholder="Unlimited" value="{{ project.budget_bytes if project.budget_bytes is not none else '' }}">
+            <select class="select select-bordered" name="unit" aria-label="Budget unit">
+              <option value="1">bytes</option>
+              <option value="1048576">MiB</option>
+              <option value="1073741824">GiB</option>
+              <option value="1099511627776">TiB</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Save budget</button>
+            <small>Blank removes the limit. Zero blocks growth.</small>
+          </form>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if source != dataset.id %}
+    <a class="link link-primary" href="/html/dataset/{{ source }}">← Open the working dataset to capture a version</a>
+  {% elif curator %}
+    <form hx-disabled-elt="find button" hx-post="/api/v1/datasets/{{ source }}/snapshots" hx-swap="none">
+      <input type="hidden" name="dashboard" value="true">
+      <input class="input input-bordered" name="label" aria-label="Version label" placeholder="Version label" required maxlength="100">
+      <select class="select select-bordered" name="parent_id" aria-label="Parent version">
+        <option value="">Latest active version</option>
+        <option value="0">New root</option>
+        {% for v in versions if not v.removed %}
+          <option value="{{ v.id }}">From #{{ v.id }} · {{ v.label }}</option>
+        {% endfor %}
+      </select>
+      {% if owner %}
+        <label><input type="checkbox" class="checkbox checkbox-sm align-middle" name="preserve"> Preserve files</label>
+      {% endif %}
+      <button type="submit" class="btn btn-primary">Capture</button>
+    </form>
+    <small>Capture reads the current working tree. Parent selection records lineage. A manifest alone cannot restore files.</small>
+  {% endif %}
+
+  <h2 class="my-4 font-bold text-xl">Version tree</h2>
+  {% if not versions %}<p>No versions recorded yet.</p>{% endif %}
+  <ul class="branch">
+    {% for v in children.get(None, []) recursive %}
+      <li>
+        {% if v.removed %}
+          <p class="mb-3 opacity-70">#{{ v.id }} · Removed</p>
+        {% else %}
+          {% set url = '/html/dataset/' ~ source ~ '/versions/' ~ v.id %}
+          <div class="node {% if v.preserved_id == dataset.id %}current{% endif %}" id="version-{{ v.id }}">
+            <strong class="text-primary">● #{{ v.id }} · {{ v.label }}</strong>
+            {% if v.preserved_id %}
+              {% if v.preserved_id == dataset.id %} · Viewing this version
+              {% else %} · <a class="link" href="/html/dataset/{{ v.preserved_id }}">Open preserved dataset</a>{% endif %}
+              {% set saved = report.datasets.get(v.preserved_id) %}
+              {% if saved %}
+                <p><small>{{ readable(saved.full_bytes) }} full · {{ readable(saved.effective_bytes) }} effective · {{ readable(saved.exclusive_bytes) }} exclusive</small></p>
+              {% endif %}
+            {% else %} · Manifest only{% endif %}
+            <div class="actions">
+              <button class="btn btn-sm" hx-get="{{ url }}" hx-target="#info-{{ v.id }}">Manifest</button>
+              <button class="btn btn-sm" hx-get="{{ url }}?check=true" hx-target="#info-{{ v.id }}">Verify</button>
+              <a class="link text-sm" href="/api/v1/datasets/{{ source }}/snapshots/{{ v.id }}/manifest.sha256" download>Download SHA-256</a>
+            </div>
+            <div id="info-{{ v.id }}"></div>
+            {% if owner and source == dataset.id %}
+              <details>
+                <summary class="text-warning text-sm">Remove version</summary>
+                <form hx-disabled-elt="find button" hx-post="/admin/datasets/{{ source }}/snapshots/{{ v.id }}/remove" hx-swap="none">
+                  <label>Permanent removal. Enter {{ v.id }} to confirm
+                    <input class="input input-bordered w-24" name="confirm" required autocomplete="off" inputmode="numeric">
+                  </label>
+                  <button type="submit" class="btn btn-error">Delete version</button>
+                </form>
+              </details>
+            {% endif %}
+          </div>
+        {% endif %}
+        {% if v.id in children %}<ul class="branch">{{ loop(children[v.id]) }}</ul>{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+</div>
