@@ -1,11 +1,12 @@
-<div id="wrapper_{{ds_id}}_{{s_id}}_{{ses_id}}_{{scans}}"></div>
 {% if scans %}
+<lb-overview src="/api/v1/datasets/{{ds_id}}/overview?subject={{s_id|urlencode}}&amp;session={{(ses_id or '')|urlencode}}"></lb-overview>
 {% if ses_id %}
 <div hx-get="/html/dataset/{{ds_id}}/subject/{{s_id}}/session/{{ses_id}}/scans_view" hx-trigger="load delay:0.3s"></div>
 {% else %}
 <div hx-get="/html/dataset/{{ds_id}}/subject/{{s_id}}/scans_view" hx-trigger="load delay:0.3s"></div>
 {% endif %}
 {% endif %}
+<div id="wrapper_{{ds_id}}_{{s_id}}_{{ses_id}}_{{scans}}"></div>
 <script>
   (() => {
     const link = name => ({ name, formatter: cell => gridjs.html(cell || "") });

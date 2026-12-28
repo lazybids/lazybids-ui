@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image
 from sqlmodel import Session, select
 
-from . import access, models, rest_api, storage
+from . import access, models, overview, rest_api, storage
 
 router = APIRouter(prefix="/html", tags=["HTML"])
 
@@ -379,9 +379,18 @@ async def get_scans(
         row = scan.all_meta_data
         for key in ("files", "metadata_files"):
             row[key] = to_file_url(ds_id, s_id, ses_id, scan.name, row[key])
+        row.pop("_table_tsv", None)
+        row.pop("table", None)
         rows.append(row)
     df = pd.DataFrame(rows)
-    hidden = {"name", "table", "participant_id", "session_id", "files", "metadata_files"}
+    hidden = {
+        "name",
+        "table",
+        "participant_id",
+        "session_id",
+        "files",
+        "metadata_files",
+    }
     context = {
         "df": df.astype(str).to_json(orient="records", default_handler=str),
         "columns": [column for column in df if column not in hidden],
@@ -397,7 +406,7 @@ async def get_scans(
     "/dataset/{ds_id}/subject/{s_id}/session/{ses_id}/scans_view", response_class=HTMLResponse
 )
 @router.get("/dataset/{ds_id}/subject/{s_id}/scans_view", response_class=HTMLResponse)
-async def get_scans_view(
+def get_scans_view(
     request: Request,
     ds_id: int,
     s_id: str,
@@ -406,7 +415,8 @@ async def get_scans_view(
 ):
     if needs_full_page_render(request):
         return templates.TemplateResponse(request, "root.html", {"mainViewURL": request.url.path})
-    scans = await _scans(ds_id, s_id, ses_id, session)
+    scans = overview.visit(session, ds_id, s_id, ses_id)
+    folder = Path(session.get(models.Dataset, ds_id).folder).resolve()
     image_extensions = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
     context = {
         "ds_id": ds_id,
@@ -419,11 +429,22 @@ async def get_scans_view(
     for scan in scans.values():
         if scan.files:
             path = Path(scan.files[0])
-            group = "images" if path.suffix.lower() in image_extensions else "scans"
-            context[group].append({"name": scan.name, "fname": path.name})
+            entry = {"name": scan.name, "fname": path.name, "layers": []}
+            if path.suffix.lower() in image_extensions:
+                context["images"].append(entry)
+            elif path.name.endswith((".nii", ".nii.gz")):
+                reader = overview.header(path)
+                entry["dims"] = reader.GetSize()
+                entry["large"] = overview.volume_size(reader) > overview.MAX_VOLUME
+                if not entry["large"]:
+                    entry["layers"] = [
+                        layer.relative_to(folder).as_posix()
+                        for layer in overview.overlays(folder, path, reader)
+                    ]
+                context["scans"].append(entry)
         if not scan.table.empty:
             context["tables"].append(
-                {"name": scan.name, "table": scan.table.to_html(index=False, escape=True)}
+                {"name": scan.name, "table": scan.table.head(20).to_html(index=False, escape=True)}
             )
     return templates.TemplateResponse(request, "components/scans.html", context)
 

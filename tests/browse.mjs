@@ -21,7 +21,8 @@ try {
   await page.getByText("sub-01", {exact: true}).first().click();
   await page.waitForURL(origin + "/html/dataset/2/subject/sub-01");
   await page.getByText("ses-B", {exact: true}).first().click();
-  await page.locator("#sub-01_ses-B_T1w").waitFor();
+  await page.getByText("Open sub-01_ses-B_T1w", {exact:true}).click();
+  await page.getByText("Open sub-01_ses-B_task-demo_bold", {exact:true}).click();
   await page.waitForFunction(() => document.querySelectorAll("canvas[data-loaded]").length === 2);
   await page.locator("#multiplanar").check();
   await page.locator("#SyncToggle").uncheck();

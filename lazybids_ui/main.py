@@ -14,7 +14,7 @@ from scalar_fastapi import get_scalar_api_reference
 from sqlmodel import Session, select
 
 # Local imports
-from lazybids_ui.src import access, html_api, identity, models, rest_api, workspace
+from lazybids_ui.src import access, html_api, identity, models, overview, rest_api, workspace
 
 # Try to register 7zip unpacking format, ignore if already registered
 try:
@@ -56,6 +56,7 @@ templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 identity.configure(app)
 app.include_router(workspace.router)
+app.include_router(overview.router)
 
 
 @app.middleware("http")

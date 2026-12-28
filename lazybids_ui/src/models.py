@@ -27,7 +27,7 @@ engine = create_engine(os.getenv("LAZYBIDS_DATABASE_URL", "sqlite:///database.db
 
 @functools.lru_cache(maxsize=int(os.getenv("DATASET_CACHE_SIZE", "8")))
 def get_ds(folder):
-    ds = lazybids.Dataset.from_folder(folder, load_scans_in_memory=False)
+    ds = lazybids.Dataset.from_folder(folder, table_limit=64 * 1024)
     return ds
 
 

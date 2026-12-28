@@ -26,6 +26,7 @@ plugins:
 nav:
   - Documentation: index.md
   - Workspace preview: workspace.md
+  - Session overview: overview.md
   - API-reference: scalar.html
   - "": googlebef590d85e3e012f.html
 markdown_extensions:
