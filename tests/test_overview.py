@@ -2,8 +2,8 @@
 
 import subprocess
 
-import pytest
 import numpy as np
+import pytest
 from examples.multimodal import generate
 
 
@@ -18,7 +18,7 @@ def pulse(client, tmp_path):
 URL = "/api/v1/datasets/3/overview?subject=sub-01&session=ses-A"
 OVERLAY = "/api/v1/datasets/3/overlay"
 LAYER = "derivatives/demo/sub-01/ses-A/anat/sub-01_ses-A_desc-focus_dseg.nii.gz"
-PARAMS = dict(subject="sub-01", session="ses-A", scan="sub-01_ses-A_T1w", layer=LAYER)
+PARAMS = {"subject": "sub-01", "session": "ses-A", "scan": "sub-01_ses-A_T1w", "layer": LAYER}
 
 
 def test_overview(client, pulse):
@@ -66,7 +66,9 @@ def test_peak_preservation(app):
 
 def test_sparse_56_gib_edf(app, tmp_path, monkeypatch):
     from pathlib import Path
+
     from examples.multimodal import edf
+
     from lazybids_ui.src import signals
 
     path = tmp_path / "large.edf"
@@ -92,7 +94,7 @@ def test_sparse_56_gib_edf(app, tmp_path, monkeypatch):
         return handle
 
     monkeypatch.setattr(Path, "open", track)
-    traces, count, seconds = signals.edf(path, 0, 0)
+    traces, count, seconds, _ = signals.edf(path, 0, 0)
     assert seconds == records and count == 6
     assert sum(reads) < 80000
     assert len(traces[0]["spread"]) == 16 and traces[0]["spread"][-1] == 0
@@ -122,3 +124,25 @@ def test_overlay_rejects_misalignment_and_arbitrary_paths(client, pulse):
 @pytest.mark.browser
 def test_overlay_in_chromium(server, pulse):
     subprocess.run(["node", "tests/overview.mjs", server], check=True, timeout=45)
+
+
+def test_edf_annotations(app, tmp_path):
+    from examples.multimodal import edf
+
+    from lazybids_ui.src.signals import edf as read_edf
+
+    path = tmp_path / "continuous.edf"
+    edf(path, "eeg", seconds=1)
+    data = bytearray(path.read_bytes())
+    data[192:197] = b"EDF+C"
+    data[256 + 5 * 16 : 256 + 6 * 16] = b"EDF Annotations "
+    tal = b"+0.25\x14\x14\x00+0.5\x150.1\x14T1\x14\x00+1\x14point\x14\x00"
+    data[-512:] = tal.ljust(512, b"\x00")
+    path.write_bytes(data)
+    for offset in (0, 4):
+        traces, count, _, annotations = read_edf(path, offset, 2)
+        assert count == 5 and len(traces) == min(4, 5 - offset)
+        assert annotations == [
+            {"start": 2.25, "duration": 0.1, "label": "T1"},
+            {"start": 2.75, "duration": 0, "label": "point"},
+        ]

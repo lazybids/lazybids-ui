@@ -70,9 +70,10 @@ def describe(scan, path, group, offset):
         previous = group.get("channels", 0)
         first = max(0, offset - previous)
         limit = max(0, offset + 4 - previous - first)
-        traces, count, length = signals.edf(
+        traces, count, length, annotations = signals.edf(
             path, first, signals.number(fields.get("LazyBIDSStartTime", 0)), limit
         )
+        group.setdefault("annotations", []).extend(annotations)
         for track in traces:
             track["label"] = fields.get("modality", "").upper() + " " + track["label"]
         group["tracks"].extend(traces)

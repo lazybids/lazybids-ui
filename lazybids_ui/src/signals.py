@@ -90,6 +90,40 @@ def physiology(path, fields):
     ]
 
 
+def edf_annotations(stream, blocks, stride, records, start):
+    """Read EDF+ time-stamped annotation lists within a bounded prefix."""
+    result = []
+    remaining = 128 * 1024
+    origin = None
+    for record in range(min(records, 120)):
+        for position, width in blocks:
+            if width > remaining or len(result) >= 128:
+                return result
+            stream.seek(position + record * stride)
+            remaining -= width
+            for tal in stream.read(width).split(b"\x00"):
+                if not tal:
+                    continue
+                stamp, *texts = tal.split(b"\x14")
+                onset, sep, duration = stamp.partition(b"\x15")
+                time = number(onset)
+                if origin is None:
+                    # The first timekeeping entry may include fractional seconds.
+                    origin = time
+                time = start + (time - origin)
+                length = number(duration) if sep else 0
+                if length < 0 or time >= SECONDS or time + length < 0:
+                    continue
+                for text in texts:
+                    if text:
+                        result.append(
+                            {"start": time, "duration": length, "label": text.decode("utf8")[:48]}
+                        )
+                        if len(result) == 128:
+                            return result
+    return result
+
+
 def edf(path: Path, offset: int, start: float, limit=4):
     """Continuous 16-bit EDF or EDF+C. Sample at most four channels from 120 records."""
     with path.open("rb", buffering=0) as stream:
@@ -120,6 +154,17 @@ def edf(path: Path, offset: int, start: float, limit=4):
         if not 1 <= records <= available:
             raise ValueError("Truncated recording")
         channels = [i for i in range(count) if field(i, 0, 16) != "EDF Annotations"]
+        annotations = []
+        if header[192:197] == b"EDF+C":
+            blocks = []
+            position = size
+            for i, length in enumerate(lengths):
+                if field(i, 0, 16) == "EDF Annotations":
+                    blocks.append((position, 2 * length))
+                position += 2 * length
+            annotations = edf_annotations(
+                stream, blocks, stride, min(records, math.ceil(SECONDS / duration)), start
+            )
         result = []
         for i in channels[offset : offset + limit]:
             n = lengths[i]
@@ -155,4 +200,4 @@ def edf(path: Path, offset: int, start: float, limit=4):
                 spread.append(span)
             trace["spread"] = spread
             result.append(trace)
-        return result, len(channels), duration * records
+        return result, len(channels), duration * records, annotations

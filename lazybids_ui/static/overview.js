@@ -63,6 +63,7 @@ class SessionOverview extends HTMLElement {
         data.warnings.join(" · ") || "No timed data in this preview";
       if (data.runs.length === 1) return;
     }
+    const annotations = run.annotations ?? [];
     const bold = run.bold[0];
     const end = Math.min(
       data.window,
@@ -105,10 +106,11 @@ class SessionOverview extends HTMLElement {
     data.runs.forEach((v, i) => get("select").add(new Option(v.name, i)));
     get("select").selectedIndex = index;
     get("select").onchange = (e) => this.show(Number(e.target.value), 0);
-    const summary = [
-      start.toFixed(1) + " – " + end.toFixed(1) + " s",
-      run.events.length + " events",
-    ];
+    const summary = [start.toFixed(1) + " – " + end.toFixed(1) + " s"];
+    if (run.events.length)
+      summary.push(run.events.length + " BIDS events shown");
+    if (annotations.length)
+      summary.push(annotations.length + " EDF+ annotations shown");
     if (bold) summary.push(bold.frames + " volumes · TR " + bold.tr + " s");
     if (run.channels)
       summary.push(
@@ -128,7 +130,7 @@ class SessionOverview extends HTMLElement {
     const slider = document.createElement("input");
     slider.type = "range";
     slider.min = start;
-    slider.max = Math.max(start, end - 0.01);
+    slider.max = Math.max(start, end - 0.000001);
     slider.step = "any";
     slider.value = 0;
     slider.setAttribute("aria-label", "Time in seconds");
@@ -156,18 +158,20 @@ class SessionOverview extends HTMLElement {
       };
       grid.append(label, plot);
     };
-    if (run.events.length)
-      add(
-        "Events",
-        "onset",
-        run.events
-          .map(
-            (e) =>
-              `<rect x="${1000 * scale(e.start)}" width="${Math.max(4, (1000 * e.duration) / (end - start))}" height="95" rx="3" fill="#ffbf77"/>`,
-          )
-          .join(""),
-        24,
-      );
+    function markers(name, events, colors) {
+      if (!events.length) return;
+      const labels = [...new Set(events.map((e) => e.label))];
+      const shapes = events.map((e) => {
+        const x = 1000 * scale(e.start);
+        const color = colors[labels.indexOf(e.label) % colors.length];
+        if (!e.duration)
+          return `<line x1="${x}" x2="${x}" y2="100" stroke="${color}" vector-effect="non-scaling-stroke"/>`;
+        return `<rect x="${x}" width="${(1000 * e.duration) / (end - start)}" height="95" fill="${color}"/>`;
+      });
+      add(name, "onset", shapes.join(""), 24);
+    }
+    markers("Events", run.events, ["#ffbf77"]);
+    markers("EDF+", annotations, ["#80baff", "#ffbf77", "#eab3ff"]);
     if (bold)
       add(
         "BOLD",
@@ -231,10 +235,12 @@ class SessionOverview extends HTMLElement {
       root
         .querySelectorAll(".needle")
         .forEach((n) => (n.style.left = scale(time) * 100 + "%"));
-      get("output").textContent = time.toFixed(2) + " s";
-      const active = run.events
-        .filter(
-          (e) => time >= e.start && time < e.start + Math.max(0.05, e.duration),
+      get("output").textContent = time.toFixed(3) + " s";
+      const active = [...run.events, ...annotations]
+        .filter((e) =>
+          e.duration
+            ? time >= e.start && time < e.start + e.duration
+            : time === e.start,
         )
         .map((e) => e.label);
       const frame = bold ? Math.floor(time / bold.tr) : -1;
