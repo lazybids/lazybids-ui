@@ -14,7 +14,7 @@ Use a same-stem JSON sidecar. Physiology and stimulation recordings need Columns
 
 [![EEG and EMG channel pages](media/r2.jpg)](media/r2.mp4)
 
-The server reads continuous 16-bit EDF or EDF+C directly. It calibrates physical units and omits annotation channels. Select **Next channels** for the next four channels. Up to 480 minimum/maximum pairs per channel preserve brief peaks within the sampled window. Each EDF trace uses at most 120 records or 125,000 samples.
+The server reads continuous 16-bit EDF or EDF+C directly. It calibrates physical units. A separate EDF+ row shows embedded annotations independently of BIDS events. Counts refer to displayed entries. The reader samples at most 120 records, 128 KiB and 128 labels per EDF+C file. The first timekeeping timestamp defines sample zero. Labels are shortened to 48 characters and may contain free text. De-identify recordings before sharing. Select **Next channels** for the next four channels. Up to 480 minimum/maximum pairs per channel preserve brief peaks within the sampled window. Each EDF trace uses at most 120 records or 125,000 samples.
 
 Expand **Across the recording** for the peak-to-peak range of up to 128 samples at the start of each of up to 16 evenly spaced records, including the last. The bars have independent row scales. They do not measure the gaps. A flat preview cannot rule out an artefact elsewhere. Discontinuous EDF+D, BDF, BrainVision and EEGLAB are outside this reader.
 
@@ -41,3 +41,5 @@ Use matching feature branches of lazybids and lazybids-ui. From a fresh director
 Researchers can call `GET /api/v1/datasets/1/overview?subject=sub-01&session=ses-A&offset=0`. Offset counts EDF channels. Each run has events, tracks with low and high envelopes and BOLD timing. File paths and EDF patient fields are excluded. The overlay endpoint resolves a selected relative derivative against the compatible layers for the authorized scan.
 
 Further reading includes [BIDS physiology](https://bids-specification.readthedocs.io/en/stable/modality-specific-files/physiological-recordings.html), [BIDS imaging derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/imaging.html) and the [EDF file specification](https://www.edfplus.info/specs/edf.html).
+
+See the [open-data checks](https://github.com/lazybids/lazybids-ui/tree/feature/revival-tests/validation) for the comparison with MNE-Python, NiBabel and Nilearn.
