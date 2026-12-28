@@ -3,6 +3,7 @@ from pathlib import Path
 
 import nibabel as nib
 import numpy as np
+from cases import GAME
 from PIL import Image
 
 
@@ -23,7 +24,9 @@ def plane(image, name):
     x = np.floor(w / 2 + (np.arange(nx) - (nx - 1) / 2) * zoom * dx).astype(int)
     y = np.floor(h / 2 - (np.arange(ny) - (ny - 1) / 2) * zoom * dy).astype(int)
     rgb = pixels[y[:, None], x[None, :]]
-    return rgb, np.asarray(img.dataobj)[:, :, nz // 2].T
+    # The centered crosshair lies halfway between planes for even slice counts.
+    data = np.asarray(img.dataobj)
+    return rgb, data[:, :, (nz - 1) // 2 : nz // 2 + 1].mean(axis=2).T
 
 
 mask = nib.load("reference/derivatives/test/sub-MNI/anat/sub-MNI_desc-left_mask.nii.gz")
@@ -33,13 +36,14 @@ pred = rgb[:, :, 1] > rgb[:, :, 0] + 20
 dice = 2 * (pred * ref * valid).sum() / ((pred * valid).sum() + (ref * valid).sum())
 print("mask", dice, valid.sum(), (pred * valid).sum(), (ref * valid).sum())
 assert dice > 0.99 and valid.sum() > 11000
-orig = nib.load("bold.nii.gz")
-for t, i in [(0, 0), (1.999, 0), (2, 1), (16.754, 8), (29.99, 14)]:
-    rgb, ref = plane(orig.slicer[:, :, :, i], f"Clip-{t}")
-    valid = rgb.max(axis=2) - rgb.min(axis=2) < 10
+for sub, source in [("Clip", "bold.nii.gz"), ("GameClip", GAME + "_bold.nii.gz")]:
+    orig = nib.load(source)
+    for t, i in [(0, 0), (1.999, 0), (2, 1), (16.754, 8), (29.99, 14)]:
+        rgb, ref = plane(orig.slicer[:, :, :, i], f"{sub}-{t}")
+        valid = rgb.max(axis=2) - rgb.min(axis=2) < 10
 
-    observed = rgb[:, :, 0][valid]
-    direct = np.corrcoef(observed, ref[valid])[0, 1]
-    mirrored = np.corrcoef(observed, ref[:, ::-1][valid])[0, 1]
-    print(t, direct, mirrored, valid.sum())
-    assert valid.sum() > 3900 and direct > 0.99 and direct > mirrored
+        observed = rgb[:, :, 0][valid]
+        direct = np.corrcoef(observed, ref[valid])[0, 1]
+        mirrored = np.corrcoef(observed, ref[:, ::-1][valid])[0, 1]
+        print(sub, t, direct, mirrored, valid.sum())
+        assert valid.sum() > 3900 and direct > 0.99 and direct > mirrored
