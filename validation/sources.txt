@@ -1,0 +1,16 @@
+https://physionet.org/files/eegmmidb/1.0.0/S002/S002R04.edf
+https://physionet.org/files/eegmmidb/1.0.0/S109/S109R01.edf
+https://physionet.org/files/emgdb/1.0.0/emg_healthy.hea
+https://physionet.org/files/emgdb/1.0.0/emg_healthy.dat
+https://physionet.org/files/emgdb/1.0.0/emg_myopathy.hea
+https://physionet.org/files/emgdb/1.0.0/emg_myopathy.dat
+https://physionet.org/files/mitdb/1.0.0/100.hea
+https://physionet.org/files/mitdb/1.0.0/100.dat
+https://s3.amazonaws.com/openneuro.org/ds000005/sub-01/func/sub-01_task-mixedgamblestask_run-01_bold.nii.gz
+https://s3.amazonaws.com/openneuro.org/ds000005/sub-01/func/sub-01_task-mixedgamblestask_run-01_events.tsv
+https://s3.amazonaws.com/openneuro.org/ds000005/task-mixedgamblestask_bold.json
+https://physionet.org/files/eegmmidb/1.0.0/S001/S001R03.edf
+https://physionet.org/files/bidmc/1.0.0/bidmc_csv/bidmc_01_Signals.csv signals.csv
+https://s3.amazonaws.com/openneuro.org/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz bold.nii.gz
+https://s3.amazonaws.com/openneuro.org/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_events.tsv events.tsv
+https://s3.amazonaws.com/openneuro.org/ds000001/task-balloonanalogrisktask_bold.json bold.json

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Validate version tags only. Never validate a different revision than the tag.
+set -eu
+release=false
+while read -r local_ref oid remote_ref _; do
+    [[ "$remote_ref" == refs/tags/*.*.* && "$local_ref" != "(delete)" ]] || continue
+    if [[ $(git rev-parse "$oid^{commit}") != $(git rev-parse HEAD) ]] || [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+        echo "Check out the tagged revision with clean tracked files before releasing." >&2
+        exit 1
+    fi
+    release=true
+done
+if [[ $release == true ]]; then
+    exec bash ../lazybids-ui/validation/release.sh
+fi

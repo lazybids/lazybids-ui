@@ -123,3 +123,7 @@ LazyBIDS-UI is built upon a.o. [LazyBIDS](https://github.com/lazybids/lazybids),
 <video src='https://github.com/user-attachments/assets/788e5721-21e4-49a3-9641-de5d187a42bc' width=180/>
 
 [Workspace preview, setup, recovery and 24-second trailer](docs/workspace.md)
+
+## Viewer releases
+
+Run the [open-data reference checks](validation/README.md) and review the visual pairs before tagging a release. The guide includes the local version-tag hook.
