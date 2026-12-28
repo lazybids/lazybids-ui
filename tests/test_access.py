@@ -619,3 +619,15 @@ def test_portable_checksum_manifest(shared, tmp_path):
     assert client.get(addressed).content == result.content
     assert client.delete(api + "/2").status_code == 200
     assert client.get(addressed).status_code == 404
+
+
+def test_overview_requires_researcher(shared):
+    url = "/api/v1/datasets/1/overview?subject=sub-01"
+    assert shared("viewer").get(url).status_code == 404
+    assert shared("admin").get(url).status_code == 404
+    assert shared("researcher").get(url).status_code == 200
+    assert shared("researcher").get(url.replace("/1/", "/2/")).status_code == 404
+    assert (
+        shared("viewer").get("/api/v1/datasets/1/overlay?subject=sub-01&scan=x&layer=y").status_code
+        == 404
+    )

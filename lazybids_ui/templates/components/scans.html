@@ -1,101 +1,55 @@
-<div class="flex-row w-full justify-between flex flex-row">
-  <h2 class="text-xl text-white">Scan views:</h2>
-  <div class="form-control w-64">
-    <label class="label cursor-pointer">
-      <span class="label-text">Multiplanar</span>
-      <input
-        type="checkbox"
-        class="toggle toggle-secondary"
-        id="multiplanar"
-      />
-      <span class="label-text">Sync scans</span>
-      <input
-        type="checkbox"
-        class="toggle toggle-secondary"
-        checked="checked"
-        id="SyncToggle"
-      />
-    </label>
+<lb-volumes>
+  {% if scans %}
+  <div class="flex flex-wrap gap-4 my-4 items-center">
+    <strong>Image previews</strong>
+    <label><input type="checkbox" id="multiplanar"> Multiplanar</label>
+    <label><input type="checkbox" checked id="SyncToggle"> Sync crosshairs</label>
+    <small>Images load only when opened.</small>
   </div>
-</div>
-<div>
-<p class="flex flex-row items-center text-center">
-<svg class="h-8 w-8 text-white-500 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-</svg>
-<span>Right click + drag to adjust brightness</span>
-</p>
-</div>
-<div class="grid grid-cols-1 lg:grid-cols-3 justify-items-center width-full">
-  {% for scan in scans %}
-  <div
-    class="max-h-[20rem] w-11/12 grow pb-16 m-4 rounded-lg bg-black shadow-2xl shadow-teal-500/50"
-  >
-    <p class="px-8 py-2">{{scan.name}}</p>
-    <canvas
-      id="{{scan.name}}"
-      data-volume="/api/dataset/{{ds_id}}/subject/{{s_id}}{% if ses_id %}/session/{{ses_id}}{% endif %}/scan/{{scan.name}}/files/{{scan.fname}}"
-      height="480"
-      width="640"
-    ></canvas>
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    {% for scan in scans %}
+      <article class="bg-base-200 rounded-xl p-4">
+        <strong>{{ scan.name }}</strong>
+        <p>{{ scan.dims|join(' × ') }}</p>
+        {% if scan.large %}
+          <small>Large volume · metadata only</small>
+        {% else %}
+          <button class="btn btn-sm my-2" data-open>Open {{ scan.name }}</button>
+          <div hidden>
+            <div style="height:320px;background:black">
+              <canvas id="{{scan.name}}" data-volume="/api/dataset/{{ds_id}}/subject/{{s_id|urlencode}}{% if ses_id %}/session/{{ses_id|urlencode}}{% endif %}/scan/{{scan.name|urlencode}}/files/{{scan.fname|urlencode}}"></canvas>
+            </div>
+            {% if scan.dims|length == 4 %}
+              <label class="block mt-2">Volume <output>1</output> / {{scan.dims[3]}}
+                <input type="range" class="w-full" min="0" max="{{scan.dims[3]-1}}" value="0" data-frame-slider>
+              </label>
+            {% endif %}
+            {% if scan.layers %}
+              <label class="block mt-2">Segmentation
+                <select class="select select-bordered max-w-full" data-layer>
+                  <option value="">Off</option>
+                  {% for layer in scan.layers %}
+                    <option data-file="{{ layer.split('/')[-1] }}" value="/api/v1/datasets/{{ds_id}}/overlay?subject={{s_id|urlencode}}&amp;session={{(ses_id or '')|urlencode}}&amp;scan={{scan.name|urlencode}}&amp;layer={{layer|urlencode}}">{{ layer }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <label class="block">Opacity <input type="range" min="0" max="100" value="60" data-opacity></label>
+              <small>Matching grid only. Check registration before interpreting labels.</small>
+            {% endif %}
+          </div>
+          <p role="status"></p>
+        {% endif %}
+      </article>
+    {% endfor %}
   </div>
-  {% endfor %} 
+  {% endif %}
   {% for image in images %}
-  <div
-    class="max-h-[20rem] w-11/12 grow pb-16 m-4 rounded-lg bg-black shadow-2xl shadow-teal-500/50"
-  >
-    <p class="px-8 py-2">{{image.name}}</p>
-    <div class="p-2 flex-grow flex items-center justify-center overflow-hidden">
-      {% if ses_id %}
-      <img class="h-[16rem] w-10/12 object-contain" src="/api/dataset/{{ds_id}}/subject/{{s_id}}/session/{{ses_id}}/scan/{{image.name}}/files/{{image.fname}}" alt="{{image.name}}">
-      {% else %}
-      <img class="h-[16rem] w-10/12 object-contain" src="/api/dataset/{{ds_id}}/subject/{{s_id}}/scan/{{image.name}}/files/{{image.fname}}" alt="{{image.name}}">
-      {% endif %}
-    </div>
-  </div>
+    <a class="link" href="/api/dataset/{{ds_id}}/subject/{{s_id|urlencode}}{% if ses_id %}/session/{{ses_id|urlencode}}{% endif %}/scan/{{image.name|urlencode}}/files/{{image.fname|urlencode}}">{{ image.name }}</a>
   {% endfor %}
-
-
   {% for table in tables %}
-  <div
-    class="max-h-[40rem] w-11/12 grow pb-16 m-2 rounded-lg bg-slate-900 shadow-2xl shadow-teal-500/50 p-2 items-center">
-    <div class="flex flex-row justify-between">
-    <p class="p-2 min-h-[2rem] bg-zinc-600 text-zinc-100 rounded-lg my-2 text-black shrink">Table: {{table.name}}</p>
-    </div>
-    <div class="overflow-auto max-h-[32rem]">{{table.table | safe}}</div>
-  </div>
+    <details class="my-4">
+      <summary>{{table.name}} · First 20 rows</summary>
+      <div class="overflow-auto">{{table.table | safe}}</div>
+    </details>
   {% endfor %}
-</div>
-
-<script>
-  (async () => {
-    const { Niivue } = await window.niivueLoaded;
-    const canvases = document.querySelectorAll("canvas[data-volume]");
-    const views = await Promise.all(Array.from(canvases, async canvas => {
-      const view = new Niivue();
-      view.setSliceType(view.sliceTypeAxial);
-      view.opts.dragMode = view.dragModes.contrast;
-      await view.attachTo(canvas.id);
-      await view.loadVolumes([{url: canvas.dataset.volume, trustCalMinMax: true}]);
-      canvas.dataset.loaded = "true";
-      return view;
-    }));
-
-    const sync = document.getElementById("SyncToggle");
-    function syncViews() {
-      for (const view of views) {
-        const others = sync.checked ? views.filter(other => other !== view) : [];
-        view.broadcastTo(others, {"2d": sync.checked, "3d": sync.checked});
-      }
-    }
-    sync.onchange = syncViews;
-    syncViews();
-    document.getElementById("multiplanar").onchange = event => {
-      const multi = event.target.checked;
-      views.forEach((view, index) => {
-        view.setSliceType(multi ? view.sliceTypeMultiplanar : view.sliceTypeAxial);
-        canvases[index].parentElement.style.maxHeight = multi ? "50rem" : "20rem";
-      });
-    };
-  })();
-</script>
+</lb-volumes>
